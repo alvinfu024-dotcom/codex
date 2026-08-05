@@ -1,0 +1,16 @@
+---
+source: tui/src/bottom_pane/chat_composer.rs
+assertion_line: 5142
+expression: terminal.backend()
+---
+"                                                                                                    "
+"› Ask Codex to do anything                                                                          "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"  gpt-5.6-sol low · (258.4K context) · ~/workspace/go/src                                           "
+"  Context ███░░░░░░░ 26% used · 74% left │ weekly █░░░░░░░░░ 10% used · 90% left (reset Aug 11, 19:…"
+"  Current tokens 50.3K · Total input 185K · Total output 3.7K                                       "

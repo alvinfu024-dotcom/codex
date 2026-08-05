@@ -4,7 +4,7 @@
 //! behavior easier to review without paging through the rest of `chatwidget.rs`.
 
 use super::*;
-use crate::bottom_pane::status_line_from_segments;
+use crate::bottom_pane::status_dashboard_from_segments;
 use crate::branch_summary;
 use crate::chatwidget::limit_label_for_window;
 use crate::chatwidget::rate_limits::get_limits_duration;
@@ -178,7 +178,7 @@ impl ChatWidget {
         let enabled = !selections.status_line_items.is_empty();
         self.bottom_pane.set_status_line_enabled(enabled);
         if !enabled {
-            self.set_status_line(/*status_line*/ None);
+            self.set_status_line(Vec::new());
             self.set_status_line_hyperlink(/*url*/ None);
             return;
         }
@@ -190,7 +190,7 @@ impl ChatWidget {
             }
         }
 
-        self.set_status_line(status_line_from_segments(
+        self.set_status_line(status_dashboard_from_segments(
             segments,
             self.config.tui_status_line_use_colors,
         ));
@@ -434,6 +434,27 @@ impl ChatWidget {
         self.current_cwd
             .as_deref()
             .unwrap_or(self.config.cwd.as_path())
+    }
+
+    /// Follows the directory used by the most recently completed command.
+    ///
+    /// A session may start above several repositories while tool calls execute
+    /// inside one of them. In that case the footer should describe the active
+    /// code workspace, not the non-repository launch directory.
+    pub(super) fn update_status_line_cwd_after_command(&mut self, cwd: PathBuf) {
+        let cwd_changed = self.current_cwd.as_ref() != Some(&cwd);
+        self.current_cwd = Some(cwd);
+        if cwd_changed {
+            self.status_line_project_root_name_cache = None;
+        }
+
+        self.status_line_branch = None;
+        self.status_line_branch_pending = false;
+        self.status_line_branch_lookup_complete = false;
+        self.status_line_git_summary = None;
+        self.status_line_git_summary_pending = false;
+        self.status_line_git_summary_lookup_complete = false;
+        self.refresh_status_surfaces();
     }
 
     /// Resolves the project root associated with `cwd`.
@@ -683,11 +704,7 @@ impl ChatWidget {
             StatusLineItem::UsedTokens => {
                 let usage = self.status_line_total_usage();
                 let total = usage.blended_total();
-                if total <= 0 {
-                    None
-                } else {
-                    Some(format!("{} used", format_tokens_compact(total)))
-                }
+                Some(format!("Current tokens {}", format_tokens_compact(total)))
             }
             StatusLineItem::ContextRemaining => self
                 .status_line_context_remaining_percent()
@@ -696,10 +713,13 @@ impl ChatWidget {
                 .status_line_context_used_percent()
                 .map(|used| format!("Context {used}% used")),
             StatusLineItem::FiveHourLimit => {
-                let (window, is_secondary) = self
+                let Some((window, is_secondary)) = self
                     .rate_limit_snapshots_by_limit_id
                     .get("codex")
-                    .and_then(five_hour_status_window)?;
+                    .and_then(five_hour_status_window)
+                else {
+                    return Some("5h awaiting data".to_string());
+                };
                 let label = limit_label_for_window(window.window_minutes, is_secondary);
                 self.status_line_limit_display(Some(window), &label)
             }
@@ -714,13 +734,13 @@ impl ChatWidget {
             StatusLineItem::CodexVersion => Some(CODEX_CLI_VERSION.to_string()),
             StatusLineItem::ContextWindowSize => self
                 .status_line_context_window_size()
-                .map(|cws| format!("{} window", format_tokens_compact(cws))),
+                .map(|cws| format!("({} context)", format_tokens_compact(cws))),
             StatusLineItem::TotalInputTokens => Some(format!(
-                "{} in",
+                "Total input {}",
                 format_tokens_compact(self.status_line_total_usage().input_tokens)
             )),
             StatusLineItem::TotalOutputTokens => Some(format!(
-                "{} out",
+                "Total output {}",
                 format_tokens_compact(self.status_line_total_usage().output_tokens)
             )),
             StatusLineItem::SessionId => self.thread_id.map(|id| id.to_string()),

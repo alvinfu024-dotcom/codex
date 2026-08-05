@@ -225,10 +225,12 @@ use super::footer::footer_line_width;
 use super::footer::inset_footer_hint_area;
 use super::footer::max_left_width_for_right;
 use super::footer::passive_footer_status_line;
+use super::footer::passive_footer_status_lines;
 use super::footer::render_context_right;
 use super::footer::render_footer_from_props;
 use super::footer::render_footer_hint_items;
 use super::footer::render_footer_line;
+use super::footer::render_footer_lines;
 use super::footer::reset_mode_after_activity;
 use super::footer::side_conversation_context_line;
 use super::footer::single_line_footer_layout;
@@ -623,7 +625,7 @@ impl ChatComposer {
                 collaboration_mode_indicator: None,
                 goal_status_indicator: None,
                 ide_context_active: false,
-                status_line_value: None,
+                status_line_value: Vec::new(),
                 status_line_hyperlink_url: None,
                 status_line_enabled: false,
                 side_conversation_context_label: None,
@@ -4227,7 +4229,7 @@ impl ChatComposer {
         }
     }
 
-    pub(crate) fn set_status_line(&mut self, status_line: Option<Line<'static>>) -> bool {
+    pub(crate) fn set_status_line(&mut self, status_line: Vec<Line<'static>>) -> bool {
         if self.footer.status_line_value == status_line {
             return false;
         }
@@ -4646,13 +4648,14 @@ impl ChatComposer {
                             | FooterMode::ShortcutOverlay => None,
                         }
                     };
-                    let show_right = if matches!(
-                        footer_props.mode,
-                        FooterMode::EscHint
-                            | FooterMode::HistorySearch
-                            | FooterMode::QuitShortcutReminder
-                            | FooterMode::ShortcutOverlay
-                    ) {
+                    let show_right = if footer_props.status_line_value.len() > 1
+                        || matches!(
+                            footer_props.mode,
+                            FooterMode::EscHint
+                                | FooterMode::HistorySearch
+                                | FooterMode::QuitShortcutReminder
+                                | FooterMode::ShortcutOverlay
+                        ) {
                         false
                     } else {
                         single_line_layout
@@ -4702,7 +4705,15 @@ impl ChatComposer {
                     } else if let Some(items) = active_footer_hint_override {
                         render_footer_hint_items(hint_rect, buf, items);
                     } else if status_line_active {
-                        if let Some(line) = truncated_status_line {
+                        let status_lines = passive_footer_status_lines(&footer_props)
+                            .into_iter()
+                            .map(|line| {
+                                truncate_line_with_ellipsis_if_overflow(line, available_width)
+                            })
+                            .collect();
+                        if footer_props.status_line_value.len() > 1 {
+                            render_footer_lines(hint_rect, buf, status_lines);
+                        } else if let Some(line) = truncated_status_line {
                             render_footer_line(hint_rect, buf, line);
                         }
                     } else {
@@ -5149,6 +5160,23 @@ mod tests {
         use crossterm::event::KeyModifiers;
 
         snapshot_composer_state(
+            "footer_mode_native_status_dashboard",
+            /*enhanced_keys_supported*/ true,
+            |composer| {
+                composer.set_status_line_enabled(/*enabled*/ true);
+                composer.set_status_line(vec![
+                    Line::from("gpt-5.6-sol low · (258.4K context) · ~/workspace/go/src"),
+                    Line::from(
+                        "Context ███░░░░░░░ 26% used · 74% left │ weekly █░░░░░░░░░ 10% used · 90% left (reset Aug 11, 19:10)",
+                    ),
+                    Line::from(
+                        "Current tokens 50.3K · Total input 185K · Total output 3.7K",
+                    ),
+                ]);
+            },
+        );
+
+        snapshot_composer_state(
             "footer_mode_shortcut_overlay",
             /*enhanced_keys_supported*/ true,
             |composer| {
@@ -5274,9 +5302,9 @@ mod tests {
             /*enhanced_keys_supported*/ true,
             |composer| {
                 composer.set_status_line_enabled(/*enabled*/ true);
-                composer.set_status_line(Some(Line::from(
+                composer.set_status_line(vec![Line::from(
                     "gpt-5.4 high fast · ~/code/codex-1 · Context 0% used",
-                )));
+                )]);
                 composer.set_text_content("!git status".to_string(), Vec::new(), Vec::new());
             },
         );
@@ -5286,9 +5314,9 @@ mod tests {
             /*enhanced_keys_supported*/ true,
             |composer| {
                 composer.set_status_line_enabled(/*enabled*/ true);
-                composer.set_status_line(Some(Line::from(
+                composer.set_status_line(vec![Line::from(
                     "gpt-5.4 high fast · ~/code/codex-1 · Context 0% used",
-                )));
+                )]);
                 composer.set_text_content("!".to_string(), Vec::new(), Vec::new());
                 let _ = composer.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
             },
@@ -5329,9 +5357,9 @@ mod tests {
             /*disable_paste_burst*/ false,
         );
         composer.set_status_line_enabled(/*enabled*/ true);
-        composer.set_status_line(Some(Line::from(
+        composer.set_status_line(vec![Line::from(
             "gpt-5.4 high fast · ~/code/codex-1 · Context 0% used",
-        )));
+        )]);
         composer.set_text_content("!git status".to_string(), Vec::new(), Vec::new());
 
         let area = Rect::new(0, 0, 100, 9);
@@ -5504,10 +5532,10 @@ mod tests {
         );
         let url = "https://github.com/openai/codex/pull/20252";
         composer.set_status_line_enabled(/*enabled*/ true);
-        composer.set_status_line(Some(Line::from(Span::styled(
+        composer.set_status_line(vec![Line::from(Span::styled(
             "PR #20252",
             Style::default().cyan().underlined(),
-        ))));
+        ))]);
         composer.set_status_line_hyperlink(Some(url.to_string()));
 
         let area = Rect::new(0, 0, 40, 6);

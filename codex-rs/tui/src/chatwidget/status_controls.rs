@@ -68,7 +68,7 @@ impl ChatWidget {
     }
 
     /// Sets the currently rendered footer status-line value.
-    pub(crate) fn set_status_line(&mut self, status_line: Option<Line<'static>>) {
+    pub(crate) fn set_status_line(&mut self, status_line: Vec<Line<'static>>) {
         self.bottom_pane.set_status_line(status_line);
     }
 
@@ -355,6 +355,10 @@ impl ChatWidget {
             .as_ref()
             .and_then(|info| info.model_context_window)
             .or(self.config.model_context_window)
+            .or_else(|| {
+                self.model_catalog
+                    .bundled_context_window(self.current_model())
+            })
     }
 
     pub(super) fn status_line_context_remaining_percent(&self) -> Option<i64> {
@@ -393,7 +397,12 @@ impl ChatWidget {
     ) -> Option<String> {
         let window = window?;
         let remaining = (100.0f64 - window.used_percent).clamp(0.0f64, 100.0f64);
-        Some(format!("{label} {remaining:.0}% left"))
+        let reset = window
+            .resets_at
+            .as_ref()
+            .map(|value| format!(" (reset {value})"))
+            .unwrap_or_default();
+        Some(format!("{label} {remaining:.0}% left{reset}"))
     }
 
     pub(super) fn status_line_reasoning_effort_label(
