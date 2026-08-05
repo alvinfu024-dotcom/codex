@@ -1,11 +1,11 @@
 ---
 name: install-alvin-codex
-description: Safely install or update Alvin's pinned custom Codex build from alvinfu024-dotcom/codex as the user-level `codex` command. Use when a user asks to install the team Codex, replace their current Codex with the native status-dashboard build, enable the three-row footer, or restore the previous user-level Codex after this installation.
+description: Safely install or update the latest Alvin custom Codex build from the feat/native-status-dashboard-v147 branch of alvinfu024-dotcom/codex as the user-level `codex` command. Use when a user asks to install the team Codex, replace their current Codex with the native status-dashboard build, enable the three-row footer, or restore the previous user-level Codex after this installation.
 ---
 
 # Install Alvin Codex
 
-Install the audited team build at commit `5898262f726fcb919854c276eef907f9b204178e` as `~/.local/bin/codex`. Preserve the prior user-level command and Codex configuration before changing either.
+Install the latest HEAD from `feat/native-status-dashboard-v147` as `~/.local/bin/codex`. Record the resolved source commit, and preserve the prior user-level command and Codex configuration before changing either.
 
 ## Workflow
 
@@ -20,7 +20,7 @@ Install the audited team build at commit `5898262f726fcb919854c276eef907f9b20417
 
 2. Tell the user that installation will:
 
-   - Download and compile a pinned public GitHub commit.
+   - Download and compile the latest public GitHub branch HEAD available when cloning starts.
    - Replace only `~/.local/bin/codex`, never a system or Homebrew binary.
    - Back up an existing user-level command and `~/.codex/config.toml`.
    - Merge the three-row status dashboard configuration.
