@@ -135,6 +135,7 @@ impl ChatWidget {
     pub(super) fn on_command_execution_completed(&mut self, item: ThreadItem) {
         let ThreadItem::CommandExecution {
             id,
+            cwd,
             process_id,
             source,
             ..
@@ -142,6 +143,9 @@ impl ChatWidget {
         else {
             return;
         };
+        if let Some(cwd) = cwd.to_inferred_abs_path() {
+            self.update_status_line_cwd_after_command(cwd.to_path_buf());
+        }
         if is_unified_exec_source(*source) {
             if let Some(process_id) = process_id.as_deref()
                 && self

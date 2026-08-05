@@ -1580,7 +1580,10 @@ async fn token_usage_update_refreshes_status_line_with_runtime_context_window() 
         /*use_theme_colors*/ true,
     );
 
-    assert_eq!(app.chat_widget.status_line_text(), None);
+    assert_eq!(
+        app.chat_widget.status_line_text(),
+        Some("258K window".into())
+    );
 
     app.handle_thread_event_now(ThreadBufferedEvent::Notification(Box::new(
         token_usage_notification(ThreadId::new(), "turn-1", Some(950_000)),

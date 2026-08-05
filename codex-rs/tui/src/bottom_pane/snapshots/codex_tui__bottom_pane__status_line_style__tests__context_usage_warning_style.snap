@@ -1,0 +1,11 @@
+---
+source: tui/src/bottom_pane/status_line_style.rs
+assertion_line: 615
+expression: warning_line
+---
+Line::from_iter([
+    Span::from("Context ").red(),
+    Span::from("██████").red(),
+    Span::from("░░░░").red().dim(),
+    Span::from(" 61% used · 39% left").red(),
+])

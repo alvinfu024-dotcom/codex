@@ -4,7 +4,7 @@
 //! behavior easier to review without paging through the rest of `chatwidget.rs`.
 
 use super::*;
-use crate::bottom_pane::status_line_from_segments;
+use crate::bottom_pane::status_dashboard_from_segments;
 use crate::branch_summary;
 use crate::chatwidget::limit_label_for_window;
 use crate::chatwidget::rate_limits::get_limits_duration;
@@ -200,7 +200,7 @@ impl ChatWidget {
         let enabled = !selections.status_line_items.is_empty();
         self.bottom_pane.set_status_line_enabled(enabled);
         if !enabled {
-            self.set_status_line(/*status_line*/ None);
+            self.set_status_line(Vec::new());
             self.set_status_line_hyperlink(/*url*/ None);
             return;
         }
@@ -212,7 +212,7 @@ impl ChatWidget {
             }
         }
 
-        self.set_status_line(status_line_from_segments(
+        self.set_status_line(status_dashboard_from_segments(
             segments,
             self.config.tui_status_line_use_colors,
         ));
@@ -456,6 +456,27 @@ impl ChatWidget {
         self.current_cwd
             .as_deref()
             .unwrap_or(self.config.cwd.as_path())
+    }
+
+    /// Follows the directory used by the most recently completed command.
+    ///
+    /// A session may start above several repositories while tool calls execute
+    /// inside one of them. In that case the footer should describe the active
+    /// code workspace, not the non-repository launch directory.
+    pub(super) fn update_status_line_cwd_after_command(&mut self, cwd: PathBuf) {
+        let cwd_changed = self.current_cwd.as_ref() != Some(&cwd);
+        self.current_cwd = Some(cwd);
+        if cwd_changed {
+            self.status_line_project_root_name_cache = None;
+        }
+
+        self.status_line_branch = None;
+        self.status_line_branch_pending = false;
+        self.status_line_branch_lookup_complete = false;
+        self.status_line_git_summary = None;
+        self.status_line_git_summary_pending = false;
+        self.status_line_git_summary_lookup_complete = false;
+        self.refresh_status_surfaces();
     }
 
     /// Resolves the project root associated with `cwd`.
@@ -708,7 +729,7 @@ impl ChatWidget {
                 if total <= 0 {
                     None
                 } else {
-                    Some(format!("{} used", format_tokens_compact(total)))
+                    Some(format!("Current tokens {}", format_tokens_compact(total)))
                 }
             }
             StatusLineItem::ContextRemaining => self

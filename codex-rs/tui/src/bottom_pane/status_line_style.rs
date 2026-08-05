@@ -12,6 +12,9 @@ use crate::render::highlight::foreground_style_for_scopes;
 const STATUS_LINE_SEPARATOR: &str = " · ";
 const STATUS_LINE_COLOR_SATURATION_PERCENT: u16 = 85;
 const STATUS_LINE_COLOR_BRIGHTNESS_PERCENT: u16 = 100;
+const STATUS_DASHBOARD_BAR_WIDTH: usize = 10;
+/// Context usage above this percentage is rendered with a warning accent.
+const CONTEXT_USAGE_WARNING_THRESHOLD_PERCENT: i64 = 60;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum StatusLineAccent {
@@ -25,6 +28,7 @@ enum StatusLineAccent {
     Mode,
     Thread,
     Progress,
+    Warning,
 }
 
 impl StatusLineAccent {
@@ -68,6 +72,7 @@ impl StatusLineAccent {
             Self::Mode => &["storage.modifier", "keyword.operator"],
             Self::Thread => &["markup.heading", "entity.name.section"],
             Self::Progress => &["markup.inserted", "constant.numeric"],
+            Self::Warning => &["diagnostic.error", "markup.deleted", "invalid"],
         }
     }
 
@@ -76,6 +81,7 @@ impl StatusLineAccent {
             Self::Model | Self::State | Self::Metadata | Self::Mode => Style::default().cyan(),
             Self::Path | Self::Usage | Self::Progress => Style::default().green(),
             Self::Branch | Self::Limit | Self::Thread => Style::default().magenta(),
+            Self::Warning => Style::default().red(),
         }
     }
 }
@@ -90,6 +96,251 @@ where
     status_line_from_segments_with_resolver(segments, use_theme_colors, |accent| {
         foreground_style_for_scopes(accent.scopes())
     })
+}
+
+/// Builds the native multi-row status dashboard used by the custom TUI.
+///
+/// Rows are grouped by purpose so identity, live limits, and cumulative token
+/// totals remain scannable without relying on an external terminal wrapper.
+pub(crate) fn status_dashboard_from_segments<I>(
+    segments: I,
+    use_theme_colors: bool,
+) -> Vec<Line<'static>>
+where
+    I: IntoIterator<Item = (StatusLineItem, String)>,
+{
+    let mut identity = Vec::new();
+    let mut live_usage = Vec::new();
+    let mut tokens = Vec::new();
+
+    for segment @ (item, _) in segments {
+        match item {
+            StatusLineItem::ContextRemaining
+            | StatusLineItem::ContextUsed
+            | StatusLineItem::FiveHourLimit
+            | StatusLineItem::WeeklyLimit => live_usage.push(segment),
+            StatusLineItem::UsedTokens
+            | StatusLineItem::TotalInputTokens
+            | StatusLineItem::TotalOutputTokens
+            | StatusLineItem::ThreadCredits
+            | StatusLineItem::EstimatedThreadCost => tokens.push(segment),
+            StatusLineItem::ModelName
+            | StatusLineItem::ModelWithReasoning
+            | StatusLineItem::Reasoning
+            | StatusLineItem::CurrentDir
+            | StatusLineItem::ProjectRoot
+            | StatusLineItem::GitBranch
+            | StatusLineItem::PullRequestNumber
+            | StatusLineItem::BranchChanges
+            | StatusLineItem::Status
+            | StatusLineItem::Permissions
+            | StatusLineItem::ApprovalMode
+            | StatusLineItem::CodexVersion
+            | StatusLineItem::ContextWindowSize
+            | StatusLineItem::SessionId
+            | StatusLineItem::FastMode
+            | StatusLineItem::RawOutput
+            | StatusLineItem::ThreadTitle
+            | StatusLineItem::WorkspaceHeadline
+            | StatusLineItem::TaskProgress => identity.push(segment),
+        }
+    }
+
+    identity.sort_by_key(|(item, _)| match item {
+        StatusLineItem::ModelName | StatusLineItem::ModelWithReasoning => 0,
+        StatusLineItem::Reasoning => 1,
+        StatusLineItem::ContextWindowSize => 2,
+        StatusLineItem::CurrentDir | StatusLineItem::ProjectRoot => 3,
+        StatusLineItem::GitBranch
+        | StatusLineItem::PullRequestNumber
+        | StatusLineItem::BranchChanges => 4,
+        StatusLineItem::Status
+        | StatusLineItem::Permissions
+        | StatusLineItem::ApprovalMode
+        | StatusLineItem::CodexVersion
+        | StatusLineItem::SessionId
+        | StatusLineItem::FastMode
+        | StatusLineItem::RawOutput
+        | StatusLineItem::ThreadTitle
+        | StatusLineItem::WorkspaceHeadline
+        | StatusLineItem::TaskProgress => 5,
+        StatusLineItem::ContextRemaining
+        | StatusLineItem::ContextUsed
+        | StatusLineItem::FiveHourLimit
+        | StatusLineItem::WeeklyLimit
+        | StatusLineItem::UsedTokens
+        | StatusLineItem::TotalInputTokens
+        | StatusLineItem::TotalOutputTokens
+        | StatusLineItem::ThreadCredits
+        | StatusLineItem::EstimatedThreadCost => 6,
+    });
+    tokens.sort_by_key(|(item, _)| match item {
+        StatusLineItem::UsedTokens => 0,
+        StatusLineItem::TotalInputTokens => 1,
+        StatusLineItem::TotalOutputTokens => 2,
+        StatusLineItem::ThreadCredits => 3,
+        StatusLineItem::EstimatedThreadCost => 4,
+        StatusLineItem::ModelName
+        | StatusLineItem::ModelWithReasoning
+        | StatusLineItem::Reasoning
+        | StatusLineItem::CurrentDir
+        | StatusLineItem::ProjectRoot
+        | StatusLineItem::GitBranch
+        | StatusLineItem::PullRequestNumber
+        | StatusLineItem::BranchChanges
+        | StatusLineItem::Status
+        | StatusLineItem::Permissions
+        | StatusLineItem::ApprovalMode
+        | StatusLineItem::ContextRemaining
+        | StatusLineItem::ContextUsed
+        | StatusLineItem::FiveHourLimit
+        | StatusLineItem::WeeklyLimit
+        | StatusLineItem::CodexVersion
+        | StatusLineItem::ContextWindowSize
+        | StatusLineItem::SessionId
+        | StatusLineItem::FastMode
+        | StatusLineItem::RawOutput
+        | StatusLineItem::ThreadTitle
+        | StatusLineItem::WorkspaceHeadline
+        | StatusLineItem::TaskProgress => 5,
+    });
+
+    let mut rows = Vec::new();
+    if let Some(line) = status_line_from_segments(identity, use_theme_colors) {
+        rows.push(line);
+    }
+    if let Some(line) = status_dashboard_usage_line(&live_usage, use_theme_colors) {
+        rows.push(line);
+    }
+    if let Some(line) = status_line_from_segments(tokens, use_theme_colors) {
+        rows.push(line);
+    }
+    rows
+}
+
+fn status_dashboard_usage_line(
+    segments: &[(StatusLineItem, String)],
+    use_theme_colors: bool,
+) -> Option<Line<'static>> {
+    let context_used = segments
+        .iter()
+        .find(|(item, _)| *item == StatusLineItem::ContextUsed)
+        .and_then(|(_, value)| percent_before(value, "% used"));
+    let context_left = segments
+        .iter()
+        .find(|(item, _)| *item == StatusLineItem::ContextRemaining)
+        .and_then(|(_, value)| percent_before(value, "% left"));
+    let context_used = context_used.or_else(|| context_left.map(|left| 100 - left));
+
+    let mut spans = Vec::new();
+    if let Some(used) = context_used {
+        push_usage_meter(
+            &mut spans,
+            "Context",
+            used,
+            context_left.unwrap_or(100 - used),
+            None,
+            context_usage_accent(used),
+            use_theme_colors,
+        );
+    }
+
+    for (item, value) in segments {
+        if !matches!(
+            item,
+            StatusLineItem::FiveHourLimit | StatusLineItem::WeeklyLimit
+        ) {
+            continue;
+        }
+        let Some(left) = percent_before(value, "% left") else {
+            if !spans.is_empty() {
+                spans.push(" │ ".dim());
+            }
+            spans.push(Span::styled(
+                value.clone(),
+                accent_style(StatusLineAccent::Limit, use_theme_colors),
+            ));
+            continue;
+        };
+        let percent_end = value.find("% left")?;
+        let label_end = value[..percent_end].rfind(' ')?;
+        let label = value[..label_end].trim();
+        let reset = value
+            .find(" (reset ")
+            .map(|index| value[index..].to_string());
+        if !spans.is_empty() {
+            spans.push(" │ ".dim());
+        }
+        push_usage_meter(
+            &mut spans,
+            label,
+            100 - left,
+            left,
+            reset,
+            StatusLineAccent::Limit,
+            use_theme_colors,
+        );
+    }
+
+    if spans.is_empty() {
+        status_line_from_segments(segments.iter().cloned(), use_theme_colors)
+    } else {
+        Some(Line::from(spans))
+    }
+}
+
+/// Selects a high-visibility accent only after context usage exceeds the
+/// configured threshold. The threshold itself remains in the normal state.
+fn context_usage_accent(used: i64) -> StatusLineAccent {
+    if used > CONTEXT_USAGE_WARNING_THRESHOLD_PERCENT {
+        StatusLineAccent::Warning
+    } else {
+        StatusLineAccent::Usage
+    }
+}
+
+fn percent_before(value: &str, suffix: &str) -> Option<i64> {
+    let end = value.find(suffix)?;
+    let digits = value[..end]
+        .chars()
+        .rev()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect::<String>();
+    digits.parse::<i64>().ok().map(|value| value.clamp(0, 100))
+}
+
+fn push_usage_meter(
+    spans: &mut Vec<Span<'static>>,
+    label: &str,
+    used: i64,
+    left: i64,
+    reset: Option<String>,
+    accent: StatusLineAccent,
+    use_theme_colors: bool,
+) {
+    let style = accent_style(accent, use_theme_colors);
+    let filled = (used.clamp(0, 100) as usize * STATUS_DASHBOARD_BAR_WIDTH + 50) / 100;
+    let empty = STATUS_DASHBOARD_BAR_WIDTH.saturating_sub(filled);
+    spans.push(Span::styled(format!("{label} "), style));
+    spans.push(Span::styled("█".repeat(filled), style));
+    spans.push(Span::styled("░".repeat(empty), style.dim()));
+    spans.push(Span::styled(format!(" {used}% used · {left}% left"), style));
+    if let Some(reset) = reset {
+        spans.push(Span::styled(reset, style.dim()));
+    }
+}
+
+fn accent_style(accent: StatusLineAccent, use_theme_colors: bool) -> Style {
+    if use_theme_colors {
+        soften_status_line_style(
+            foreground_style_for_scopes(accent.scopes()).unwrap_or_else(|| accent.fallback_style()),
+        )
+    } else {
+        Style::default().dim()
+    }
 }
 
 fn status_line_from_segments_with_resolver<I, F>(
@@ -315,5 +566,82 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn status_dashboard_groups_identity_usage_and_tokens() {
+        let lines = status_dashboard_from_segments(
+            [
+                (
+                    StatusLineItem::ModelWithReasoning,
+                    "gpt-5.6-sol low".to_string(),
+                ),
+                (StatusLineItem::CurrentDir, "~/src".to_string()),
+                (
+                    StatusLineItem::ContextWindowSize,
+                    "(258.4K context)".to_string(),
+                ),
+                (StatusLineItem::ContextUsed, "Context 26% used".to_string()),
+                (
+                    StatusLineItem::ContextRemaining,
+                    "Context 74% left".to_string(),
+                ),
+                (
+                    StatusLineItem::FiveHourLimit,
+                    "5h awaiting data".to_string(),
+                ),
+                (
+                    StatusLineItem::WeeklyLimit,
+                    "weekly 90% left (reset Aug 11, 19:10)".to_string(),
+                ),
+                (
+                    StatusLineItem::UsedTokens,
+                    "Current tokens 50.3K".to_string(),
+                ),
+                (
+                    StatusLineItem::TotalInputTokens,
+                    "Total input 185K".to_string(),
+                ),
+                (
+                    StatusLineItem::TotalOutputTokens,
+                    "Total output 3.7K".to_string(),
+                ),
+                (StatusLineItem::ThreadCredits, "12 credits".to_string()),
+                (
+                    StatusLineItem::EstimatedThreadCost,
+                    "$0.42 estimated".to_string(),
+                ),
+            ],
+            /*use_theme_colors*/ true,
+        );
+
+        assert_eq!(
+            lines.iter().map(line_text).collect::<Vec<_>>(),
+            vec![
+                "gpt-5.6-sol low · (258.4K context) · ~/src",
+                "Context ███░░░░░░░ 26% used · 74% left │ 5h awaiting data │ weekly █░░░░░░░░░ 10% used · 90% left (reset Aug 11, 19:10)",
+                "Current tokens 50.3K · Total input 185K · Total output 3.7K · 12 credits · $0.42 estimated",
+            ]
+        );
+    }
+
+    #[test]
+    fn context_usage_warning_starts_above_sixty_percent() {
+        assert_eq!(context_usage_accent(60), StatusLineAccent::Usage);
+        assert_eq!(context_usage_accent(61), StatusLineAccent::Warning);
+        assert_eq!(context_usage_accent(100), StatusLineAccent::Warning);
+
+        let warning_line = status_dashboard_usage_line(
+            &[
+                (StatusLineItem::ContextUsed, "Context 61% used".to_string()),
+                (
+                    StatusLineItem::ContextRemaining,
+                    "Context 39% left".to_string(),
+                ),
+            ],
+            /*use_theme_colors*/ true,
+        )
+        .expect("context usage line");
+        insta::assert_debug_snapshot!("context_usage_warning_style", warning_line);
     }
 }

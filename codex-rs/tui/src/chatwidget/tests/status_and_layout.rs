@@ -2813,7 +2813,10 @@ async fn status_line_context_used_renders_labeled_percent() {
 
     chat.refresh_status_line();
 
-    assert_eq!(status_line_text(&chat), Some("Context 0% used".to_string()));
+    assert_eq!(
+        status_line_text(&chat),
+        Some("Context ░░░░░░░░░░ 0% used · 100% left".to_string())
+    );
     assert!(
         drain_insert_history(&mut rx).is_empty(),
         "context-used should remain a valid status line item"
@@ -2830,7 +2833,7 @@ async fn status_line_context_remaining_renders_labeled_percent() {
 
     assert_eq!(
         status_line_text(&chat),
-        Some("Context 100% left".to_string())
+        Some("Context ░░░░░░░░░░ 0% used · 100% left".to_string())
     );
     assert!(
         drain_insert_history(&mut rx).is_empty(),
@@ -2846,7 +2849,10 @@ async fn status_line_legacy_context_usage_renders_context_used_percent() {
 
     chat.refresh_status_line();
 
-    assert_eq!(status_line_text(&chat), Some("Context 0% used".to_string()));
+    assert_eq!(
+        status_line_text(&chat),
+        Some("Context ░░░░░░░░░░ 0% used · 100% left".to_string())
+    );
     assert!(
         drain_insert_history(&mut rx).is_empty(),
         "legacy context-usage should remain a valid status line item"
@@ -3706,6 +3712,25 @@ async fn status_line_branch_refreshes_after_interrupt() {
     assert!(chat.status_line_branch_pending);
 }
 
+#[tokio::test]
+async fn status_line_follows_completed_command_cwd_and_refreshes_branch() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    install_noop_workspace_command_runner(&mut chat);
+    chat.config.tui_status_line = Some(vec!["current-dir".to_string(), "git-branch".to_string()]);
+    chat.current_cwd = Some(PathBuf::from("/workspace"));
+    chat.status_line_branch = Some("main".to_string());
+    chat.status_line_branch_lookup_complete = true;
+
+    chat.update_status_line_cwd_after_command(PathBuf::from("/workspace/project"));
+
+    assert_eq!(
+        chat.current_cwd.as_deref(),
+        Some(std::path::Path::new("/workspace/project"))
+    );
+    assert_eq!(chat.status_line_branch, None);
+    assert!(chat.status_line_branch_pending);
+}
+
 fn install_noop_workspace_command_runner(chat: &mut ChatWidget) {
     chat.workspace_command_runner = Some(std::sync::Arc::new(NoopWorkspaceCommandRunner));
 }
@@ -3846,7 +3871,7 @@ async fn status_line_model_with_reasoning_includes_fast_for_fast_capable_models(
 
     assert_eq!(
         status_line_text(&chat),
-        Some(format!("gpt-5.4 xhigh fast · Context 0% used · {test_cwd}"))
+        Some(format!("gpt-5.4 xhigh fast · {test_cwd}"))
     );
 
     chat.set_model("gpt-5.2");
@@ -3854,7 +3879,7 @@ async fn status_line_model_with_reasoning_includes_fast_for_fast_capable_models(
 
     assert_eq!(
         status_line_text(&chat),
-        Some(format!("gpt-5.2 xhigh · Context 0% used · {test_cwd}"))
+        Some(format!("gpt-5.2 xhigh · {test_cwd}"))
     );
 }
 
