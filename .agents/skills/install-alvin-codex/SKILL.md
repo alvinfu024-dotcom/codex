@@ -13,6 +13,7 @@ Install the audited team build at commit `5898262f726fcb919854c276eef907f9b20417
 
    - Run `bash scripts/install.sh --dry-run` after resolving the script relative to this file.
    - Run `uname -s`, `uname -m`, `command -v codex`, and `codex --version` when available.
+   - Inspect interactive-shell resolution with `zsh -ic 'whence -v codex'` or `bash -ic 'type codex'`. Record any alias or function that overrides the PATH result.
    - Require macOS or Linux plus `git`, `cargo`, `python3`, and `install`.
    - If a dependency is missing, explain the exact installation and request approval before installing it.
    - Resolve `~/.local/bin/codex` and any existing symlink before asking for approval.
@@ -42,6 +43,8 @@ Install the audited team build at commit `5898262f726fcb919854c276eef907f9b20417
    ```
 
    The second command must resolve to `~/.local/bin/codex`. If it does not, report the PATH issue and propose the minimal shell-specific PATH change; do not edit a shell startup file without approval.
+
+   Repeat the interactive-shell resolution check. If an alias or function still redirects `codex` elsewhere, report its definition and request approval before changing the relevant shell startup file, even when the redirected binary currently reports the same version.
 
 6. Keep authentication user-owned. Never copy, print, or commit `auth.json`, API keys, sessions, or another user's configuration. Run `codex login` only when the installed command reports that authentication is required.
 
