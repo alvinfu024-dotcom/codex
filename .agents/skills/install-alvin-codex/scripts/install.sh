@@ -3,7 +3,6 @@ set -euo pipefail
 
 readonly REPOSITORY_URL="https://github.com/alvinfu024-dotcom/codex.git"
 readonly SOURCE_BRANCH="feat/native-status-dashboard-v147"
-readonly SOURCE_COMMIT="5898262f726fcb919854c276eef907f9b204178e"
 readonly INSTALL_DIR="${HOME}/.local/bin"
 readonly INSTALL_PATH="${INSTALL_DIR}/codex"
 readonly CONFIG_PATH="${CODEX_HOME:-${HOME}/.codex}/config.toml"
@@ -11,6 +10,7 @@ readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 BUILD_DIR=""
 EXECUTABLE_BACKUP="none"
+RESOLVED_COMMIT="unknown"
 
 log() {
   printf '[install-alvin-codex] %s\n' "$*"
@@ -67,23 +67,24 @@ restore_executable() {
   fi
 }
 
-clone_and_verify() {
-  local checkout_path actual_commit
+clone_latest() {
+  local checkout_path remote_commit
   BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/alvin-codex-build.XXXXXX")"
   checkout_path="${BUILD_DIR}/codex"
   log "cloning ${REPOSITORY_URL} (${SOURCE_BRANCH})"
   git clone --branch "${SOURCE_BRANCH}" --single-branch \
     "${REPOSITORY_URL}" "${checkout_path}"
-  git -C "${checkout_path}" checkout --detach "${SOURCE_COMMIT}"
-  actual_commit="$(git -C "${checkout_path}" rev-parse HEAD)"
-  [[ "${actual_commit}" == "${SOURCE_COMMIT}" ]] \
-    || fail "source commit mismatch: ${actual_commit}"
+  RESOLVED_COMMIT="$(git -C "${checkout_path}" rev-parse HEAD)"
+  remote_commit="$(git -C "${checkout_path}" rev-parse "origin/${SOURCE_BRANCH}")"
+  [[ "${RESOLVED_COMMIT}" == "${remote_commit}" ]] \
+    || fail "local HEAD does not match the cloned branch: ${RESOLVED_COMMIT}"
+  log "resolved latest source commit: ${RESOLVED_COMMIT}"
 }
 
 build_release() {
   local checkout_path
   checkout_path="${BUILD_DIR}/codex"
-  log "building pinned release binary"
+  log "building latest branch release binary"
   cargo build --manifest-path "${checkout_path}/codex-rs/Cargo.toml" \
     --release --bin codex
   [[ -x "${checkout_path}/codex-rs/target/release/codex" ]] \
@@ -118,7 +119,7 @@ dry_run() {
   require_supported_platform
   require_commands
   log "preflight passed"
-  log "source: ${REPOSITORY_URL}#${SOURCE_COMMIT}"
+  log "source: ${REPOSITORY_URL}#${SOURCE_BRANCH} (latest HEAD)"
   log "install target: ${INSTALL_PATH}"
   log "configuration target: ${CONFIG_PATH}"
 }
@@ -133,12 +134,12 @@ main() {
   trap cleanup EXIT
   require_supported_platform
   require_commands
-  clone_and_verify
+  clone_latest
   build_release
   install_release
   configure_dashboard
   log "installed version: $("${INSTALL_PATH}" --version)"
-  log "source commit: ${SOURCE_COMMIT}"
+  log "source commit: ${RESOLVED_COMMIT}"
   log "command path: ${INSTALL_PATH}"
   log "executable backup: ${EXECUTABLE_BACKUP}"
   log "restart active Codex sessions to use the new binary"
