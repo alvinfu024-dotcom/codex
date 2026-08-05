@@ -1,0 +1,52 @@
+---
+name: install-alvin-codex
+description: Safely install or update Alvin's pinned custom Codex build from alvinfu024-dotcom/codex as the user-level `codex` command. Use when a user asks to install the team Codex, replace their current Codex with the native status-dashboard build, enable the three-row footer, or restore the previous user-level Codex after this installation.
+---
+
+# Install Alvin Codex
+
+Install the audited team build at commit `5898262f726fcb919854c276eef907f9b204178e` as `~/.local/bin/codex`. Preserve the prior user-level command and Codex configuration before changing either.
+
+## Workflow
+
+1. Inspect without mutation:
+
+   - Run `bash scripts/install.sh --dry-run` after resolving the script relative to this file.
+   - Run `uname -s`, `uname -m`, `command -v codex`, and `codex --version` when available.
+   - Require macOS or Linux plus `git`, `cargo`, `python3`, and `install`.
+   - If a dependency is missing, explain the exact installation and request approval before installing it.
+   - Resolve `~/.local/bin/codex` and any existing symlink before asking for approval.
+
+2. Tell the user that installation will:
+
+   - Download and compile a pinned public GitHub commit.
+   - Replace only `~/.local/bin/codex`, never a system or Homebrew binary.
+   - Back up an existing user-level command and `~/.codex/config.toml`.
+   - Merge the three-row status dashboard configuration.
+
+3. Ask for approval immediately before running the installer because it performs network access, a release build, and user-home writes.
+
+4. Run:
+
+   ```bash
+   bash scripts/install.sh
+   ```
+
+   Resolve `scripts/install.sh` relative to this `SKILL.md`. Use RTK around the command when available because the Rust build is verbose. If RTK reports failure, read its tee log before diagnosing.
+
+5. Verify:
+
+   ```bash
+   "$HOME/.local/bin/codex" --version
+   command -v codex
+   ```
+
+   The second command must resolve to `~/.local/bin/codex`. If it does not, report the PATH issue and propose the minimal shell-specific PATH change; do not edit a shell startup file without approval.
+
+6. Keep authentication user-owned. Never copy, print, or commit `auth.json`, API keys, sessions, or another user's configuration. Run `codex login` only when the installed command reports that authentication is required.
+
+7. Report the installed version, exact source commit, command path, configuration backup, and executable backup. Tell the user to restart active Codex sessions.
+
+## Restore
+
+When asked to restore, inspect the reported backup path and current target first. Ask for approval, move the current `~/.local/bin/codex` aside with a new timestamp, then move the selected backup back into place. Never guess which backup to restore.

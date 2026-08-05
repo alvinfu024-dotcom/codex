@@ -1,0 +1,4 @@
+interface:
+  display_name: "Install Alvin Codex"
+  short_description: "Safely build and replace Codex with the team version"
+  default_prompt: "Use $install-alvin-codex to install the pinned Alvin Codex build as codex."
