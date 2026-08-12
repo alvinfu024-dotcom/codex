@@ -198,7 +198,7 @@ impl App {
                 let uuid = thread_id.to_string();
                 SelectionItem {
                     name: name.clone(),
-                    name_prefix_spans: agent_picker_status_dot_spans(entry.is_closed),
+                    name_prefix_spans: agent_picker_status_dot_spans(entry.status),
                     description: Some(uuid.clone()),
                     is_current: self.active_thread_id == Some(thread_id),
                     actions: vec![Box::new(move |tx| {
@@ -254,13 +254,28 @@ impl App {
         agent_role: Option<String>,
         is_closed: bool,
     ) {
+        let status = if is_closed {
+            crate::multi_agents::AgentPickerThreadStatus::Closed
+        } else {
+            crate::multi_agents::AgentPickerThreadStatus::Idle
+        };
+        self.upsert_agent_picker_thread_with_status(thread_id, agent_nickname, agent_role, status);
+    }
+
+    pub(super) fn upsert_agent_picker_thread_with_status(
+        &mut self,
+        thread_id: ThreadId,
+        agent_nickname: Option<String>,
+        agent_role: Option<String>,
+        status: crate::multi_agents::AgentPickerThreadStatus,
+    ) {
         self.chat_widget.set_collab_agent_metadata(
             thread_id,
             agent_nickname.clone(),
             agent_role.clone(),
         );
         self.agent_navigation
-            .upsert(thread_id, agent_nickname, agent_role, is_closed);
+            .upsert_with_status(thread_id, agent_nickname, agent_role, status);
         self.sync_active_agent_label();
     }
 
@@ -301,7 +316,11 @@ impl App {
                     thread.status,
                     codex_app_server_protocol::ThreadStatus::NotLoaded
                 );
-                self.upsert_agent_picker_thread(
+                let status = crate::multi_agents::AgentPickerThreadStatus::from_thread_status(
+                    &thread.status,
+                    is_closed,
+                );
+                self.upsert_agent_picker_thread_with_status(
                     thread_id,
                     thread.agent_nickname.or_else(|| {
                         existing_entry
@@ -313,7 +332,7 @@ impl App {
                             .as_ref()
                             .and_then(|entry| entry.agent_role.clone())
                     }),
-                    is_closed,
+                    status,
                 );
                 if is_parent_owned {
                     self.agent_navigation.mark_parent_owned(thread_id);
@@ -889,14 +908,19 @@ impl App {
                 .get(&thread.thread_id)
                 .is_some_and(|channel| channel.attachment() == ThreadEventAttachment::Live);
             let is_closed = !has_live_channel && thread.is_closed;
+            let status = if is_closed {
+                crate::multi_agents::AgentPickerThreadStatus::Closed
+            } else {
+                thread.status
+            };
             if thread.blocks_direct_input {
                 self.agent_navigation.mark_parent_owned(thread.thread_id);
             }
-            self.upsert_agent_picker_thread(
+            self.upsert_agent_picker_thread_with_status(
                 thread.thread_id,
                 thread.agent_nickname,
                 thread.agent_role,
-                is_closed,
+                status,
             );
             self.agent_navigation
                 .set_agent_path(thread.thread_id, agent_path);

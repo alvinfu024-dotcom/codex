@@ -120,6 +120,10 @@ impl App {
             let is_running = matches!(thread.status, ThreadStatus::Active { .. });
             let update_liveness = previous.is_none() || !is_running;
             let is_closed = !live && matches!(thread.status, ThreadStatus::NotLoaded);
+            let status = crate::multi_agents::AgentPickerThreadStatus::from_thread_status(
+                &thread.status,
+                is_closed,
+            );
             if !is_closed && previous.is_some_and(|entry| entry.is_closed) {
                 continue;
             }
@@ -133,7 +137,12 @@ impl App {
             if thread.can_accept_direct_input == Some(false) {
                 self.agent_navigation.mark_parent_owned(thread_id);
             }
-            self.upsert_agent_picker_thread(thread_id, agent_nickname, agent_role, is_closed);
+            self.upsert_agent_picker_thread_with_status(
+                thread_id,
+                agent_nickname,
+                agent_role,
+                status,
+            );
             self.agent_navigation.set_agent_path(thread_id, agent_path);
             if !live && update_liveness {
                 self.agent_navigation.set_running(thread_id, is_running);

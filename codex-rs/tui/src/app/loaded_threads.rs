@@ -15,6 +15,7 @@
 //! found. The primary thread itself is never included in the output.
 
 use crate::app_server_session::thread_blocks_direct_input;
+use crate::multi_agents::AgentPickerThreadStatus;
 use codex_app_server_protocol::SessionSource;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadStatus;
@@ -34,6 +35,7 @@ pub(crate) struct LoadedSubagentThread {
     pub(crate) blocks_direct_input: bool,
     pub(crate) is_running: bool,
     pub(crate) is_closed: bool,
+    pub(crate) status: AgentPickerThreadStatus,
 }
 
 /// Walks the spawn tree rooted at `primary_thread_id` and returns every descendant subagent.
@@ -90,6 +92,10 @@ pub(crate) fn find_loaded_subagent_threads_for_primary(
                 .remove(&thread_id)
                 .map(|thread| LoadedSubagentThread {
                     blocks_direct_input: thread_blocks_direct_input(&thread),
+                    status: AgentPickerThreadStatus::from_thread_status(
+                        &thread.status,
+                        matches!(&thread.status, ThreadStatus::NotLoaded),
+                    ),
                     is_running: matches!(&thread.status, ThreadStatus::Active { .. }),
                     is_closed: matches!(&thread.status, ThreadStatus::NotLoaded),
                     thread_id,
@@ -125,6 +131,7 @@ fn thread_spawn_parent_thread_id(source: &SessionSource) -> Option<ThreadId> {
 mod tests {
     use super::LoadedSubagentThread;
     use super::find_loaded_subagent_threads_for_primary;
+    use crate::multi_agents::AgentPickerThreadStatus;
     use codex_app_server_protocol::SessionSource;
     use codex_app_server_protocol::Thread;
     use codex_app_server_protocol::ThreadStatus;
@@ -242,6 +249,7 @@ mod tests {
                     agent_path: None,
                     is_running: true,
                     is_closed: false,
+                    status: AgentPickerThreadStatus::Running,
                 },
                 LoadedSubagentThread {
                     blocks_direct_input: true,
@@ -251,6 +259,7 @@ mod tests {
                     agent_path: None,
                     is_running: false,
                     is_closed: true,
+                    status: AgentPickerThreadStatus::Closed,
                 },
             ]
         );

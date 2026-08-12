@@ -28,6 +28,57 @@ fn notify_mcp_status_error(chat: &mut ChatWidget, name: &str, error: &str) {
 }
 
 #[tokio::test]
+async fn mcp_status_line_shows_startup_progress() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.set_mcp_startup_expected_servers(["codex_apps".to_string(), "go-review".to_string()]);
+
+    notify_mcp_status(&mut chat, "go-review", McpServerStartupState::Starting);
+
+    assert_eq!(
+        chat.status_line_value_for_item(StatusLineItem::McpServers),
+        Some("go-review starting (0/2)".to_string())
+    );
+}
+
+#[tokio::test]
+async fn mcp_status_line_persists_ready_servers_after_startup() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.set_mcp_startup_expected_servers(["codex_apps".to_string(), "go-review".to_string()]);
+
+    notify_mcp_status(&mut chat, "codex_apps", McpServerStartupState::Starting);
+    notify_mcp_status(&mut chat, "go-review", McpServerStartupState::Starting);
+    notify_mcp_status(&mut chat, "codex_apps", McpServerStartupState::Ready);
+    notify_mcp_status(&mut chat, "go-review", McpServerStartupState::Ready);
+
+    assert!(chat.mcp_startup_status.is_none());
+    assert_eq!(
+        chat.status_line_value_for_item(StatusLineItem::McpServers),
+        Some("go-review".to_string())
+    );
+}
+
+#[tokio::test]
+async fn mcp_status_line_omits_non_go_review_servers() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.set_mcp_startup_expected_servers([
+        "codex_apps".to_string(),
+        "openaiDeveloperDocs".to_string(),
+    ]);
+
+    notify_mcp_status(&mut chat, "codex_apps", McpServerStartupState::Ready);
+    notify_mcp_status(
+        &mut chat,
+        "openaiDeveloperDocs",
+        McpServerStartupState::Ready,
+    );
+
+    assert_eq!(
+        chat.status_line_value_for_item(StatusLineItem::McpServers),
+        None
+    );
+}
+
+#[tokio::test]
 async fn mcp_startup_ignores_status_for_other_thread() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.show_welcome_banner = false;

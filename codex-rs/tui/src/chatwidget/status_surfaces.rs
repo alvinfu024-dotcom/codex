@@ -207,9 +207,7 @@ impl ChatWidget {
 
         let mut segments = Vec::new();
         for item in &selections.status_line_items {
-            if let Some(value) = self.status_line_value_for_item(*item) {
-                segments.push((*item, value));
-            }
+            segments.extend(self.status_line_values_for_item(*item));
         }
 
         self.set_status_line(status_dashboard_from_segments(
@@ -406,6 +404,8 @@ impl ChatWidget {
         }
         let cwd = self.status_line_cwd().to_path_buf();
         self.sync_status_line_branch_state(&cwd);
+        self.status_line_branch = None;
+        self.status_line_branch_lookup_complete = false;
         self.request_status_line_branch(cwd);
     }
 
@@ -416,6 +416,8 @@ impl ChatWidget {
         }
         let cwd = self.status_line_cwd().to_path_buf();
         self.sync_status_line_git_summary_state(&cwd);
+        self.status_line_git_summary = None;
+        self.status_line_git_summary_lookup_complete = false;
         self.request_status_line_git_summary(cwd);
     }
 
@@ -427,12 +429,16 @@ impl ChatWidget {
     }
 
     pub(super) fn configured_status_line_items(&self) -> Vec<String> {
-        self.config.tui_status_line.clone().unwrap_or_else(|| {
-            DEFAULT_STATUS_LINE_ITEMS
+        let Some(mut items) = self.config.tui_status_line.clone() else {
+            return DEFAULT_STATUS_LINE_ITEMS
                 .iter()
                 .map(ToString::to_string)
-                .collect()
-        })
+                .collect();
+        };
+
+        add_default_status_line_item_for_legacy_config(&mut items, "git-branch");
+        add_default_status_line_item_for_legacy_config(&mut items, "mcp");
+        items
     }
 
     /// Parses configured terminal-title ids into known items and collects unknown ids.
@@ -692,6 +698,24 @@ impl ChatWidget {
     /// this to keep partially available status lines readable while waiting for session, token, or
     /// git metadata.
     pub(super) fn status_line_value_for_item(&mut self, item: StatusLineItem) -> Option<String> {
+        self.status_line_values_for_item(item)
+            .into_iter()
+            .next()
+            .map(|(_, value)| value)
+    }
+
+    fn status_line_values_for_item(
+        &mut self,
+        item: StatusLineItem,
+    ) -> Vec<(StatusLineItem, String)> {
+        let value = match item {
+            StatusLineItem::McpServers => return self.mcp_status_line_segments(),
+            _ => self.status_line_value_text_for_item(item),
+        };
+        value.into_iter().map(|value| (item, value)).collect()
+    }
+
+    fn status_line_value_text_for_item(&mut self, item: StatusLineItem) -> Option<String> {
         match item {
             StatusLineItem::ModelName => Some(self.model_display_name().to_string()),
             StatusLineItem::ModelWithReasoning => Some(self.model_with_reasoning_display_name()),
@@ -704,6 +728,7 @@ impl ChatWidget {
             }
             StatusLineItem::ProjectRoot => self.status_line_project_root_name(),
             StatusLineItem::GitBranch => self.status_line_branch.clone(),
+            StatusLineItem::McpServers => self.mcp_status_line_text(),
             StatusLineItem::PullRequestNumber => self
                 .status_line_git_summary
                 .as_ref()
@@ -823,6 +848,7 @@ impl ChatWidget {
             StatusSurfacePreviewItem::CurrentDir => StatusLineItem::CurrentDir,
             StatusSurfacePreviewItem::ThreadTitle => StatusLineItem::ThreadTitle,
             StatusSurfacePreviewItem::GitBranch => StatusLineItem::GitBranch,
+            StatusSurfacePreviewItem::McpServers => StatusLineItem::McpServers,
             StatusSurfacePreviewItem::PullRequestNumber => StatusLineItem::PullRequestNumber,
             StatusSurfacePreviewItem::BranchChanges => StatusLineItem::BranchChanges,
             StatusSurfacePreviewItem::Permissions => StatusLineItem::Permissions,
@@ -1190,6 +1216,54 @@ fn approval_mode_display(config: &Config) -> String {
     }
 
     config.permissions.approval_policy.value().to_string()
+}
+
+const LEGACY_DASHBOARD_STATUS_LINE_ITEMS: [&str; 10] = [
+    "model-with-reasoning",
+    "current-dir",
+    "context-used",
+    "context-remaining",
+    "context-window-size",
+    "five-hour-limit",
+    "weekly-limit",
+    "used-tokens",
+    "total-input-tokens",
+    "total-output-tokens",
+];
+
+fn add_default_status_line_item_for_legacy_config(items: &mut Vec<String>, item: &str) {
+    if items.iter().any(|existing| existing == item) || !is_legacy_dashboard_status_line(items) {
+        return;
+    }
+
+    let insert_after = if item == "mcp" {
+        items
+            .iter()
+            .position(|existing| existing == "git-branch")
+            .or_else(|| items.iter().position(|existing| existing == "current-dir"))
+    } else {
+        items.iter().position(|existing| existing == "current-dir")
+    };
+
+    match insert_after {
+        Some(index) => items.insert(index + 1, item.to_string()),
+        None => items.push(item.to_string()),
+    }
+}
+
+fn is_legacy_dashboard_status_line(items: &[String]) -> bool {
+    let allowed_items = LEGACY_DASHBOARD_STATUS_LINE_ITEMS
+        .into_iter()
+        .chain(["git-branch", "mcp"]);
+    let allowed = allowed_items.collect::<HashSet<_>>();
+    let configured = items.iter().map(String::as_str).collect::<HashSet<_>>();
+
+    configured.contains("model-with-reasoning")
+        && configured.contains("current-dir")
+        && LEGACY_DASHBOARD_STATUS_LINE_ITEMS
+            .into_iter()
+            .all(|item| configured.contains(item))
+        && configured.iter().all(|item| allowed.contains(item))
 }
 
 fn parse_items_with_invalids<T>(ids: impl IntoIterator<Item = String>) -> (Vec<T>, Vec<String>)

@@ -1,5 +1,6 @@
 use super::*;
 use crate::app_event::TranscriptExportDestination;
+use crate::multi_agents::AgentPickerThreadStatus;
 use app_test_support::create_fake_paginated_rollout;
 use app_test_support::create_fake_parented_rollout_with_source;
 use app_test_support::create_fake_rollout;
@@ -1857,6 +1858,7 @@ fn session_lifecycle_avoids_redundant_subagent_metadata_reads() -> Result<()> {
                         agent_path: Some("/root/worker".to_string()),
                         is_running: false,
                         is_closed: false,
+                        status: AgentPickerThreadStatus::Idle,
                     })
                 );
 
