@@ -86,7 +86,7 @@ path_without_install_dir() {
 
 append_path_part() {
   local part="$1"
-  [[ "${part}" != "${INSTALL_DIR}" ]] || return
+  [[ "${part}" != "${INSTALL_DIR}" ]] || return 0
   if [[ -z "${output}" ]]; then
     output="${part}"
   else
@@ -99,11 +99,12 @@ capture_previous_link_state() {
     PREVIOUS_CODEX_IS_LINK="1"
     PREVIOUS_CODEX_TARGET="$(readlink "${INSTALL_PATH}")"
   fi
+  return 0
 }
 
 backup_local_file() {
   local backup_path
-  [[ -e "${INSTALL_PATH}" && ! -L "${INSTALL_PATH}" ]] || return
+  [[ -e "${INSTALL_PATH}" && ! -L "${INSTALL_PATH}" ]] || return 0
 
   backup_path="${STATE_DIR}/backups/codex-$(date +%Y%m%d-%H%M%S)"
   mkdir -p -- "$(dirname -- "${backup_path}")"
@@ -111,6 +112,7 @@ backup_local_file() {
   PREVIOUS_CODEX="${backup_path}"
   PREVIOUS_CODEX_LOCAL_BACKUP="1"
   log "backed up existing ${INSTALL_PATH} to ${backup_path}"
+  return 0
 }
 
 build_codex() {
