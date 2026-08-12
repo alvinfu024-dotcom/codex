@@ -5,6 +5,8 @@
 
 use super::*;
 use codex_utils_path_uri::LegacyAppPathString;
+use std::path::Path;
+use std::path::PathBuf;
 
 impl ChatWidget {
     pub(super) fn on_patch_apply_begin(&mut self, changes: HashMap<PathBuf, FileChange>) {
@@ -152,13 +154,18 @@ impl ChatWidget {
     }
 
     pub(crate) fn handle_file_change_completed_now(&mut self, item: ThreadItem) {
-        let ThreadItem::FileChange { status, .. } = item else {
+        let ThreadItem::FileChange {
+            status, changes, ..
+        } = item
+        else {
             return;
         };
         // If the patch was successful, just let the "Edited" block stand.
         // Otherwise, add a failure block.
         if matches!(status, codex_app_server_protocol::PatchApplyStatus::Failed) {
             self.add_to_history(history_cell::new_patch_apply_failure(String::new()));
+        } else if let Some(cwd) = status_line_cwd_for_file_changes(&self.config.cwd, &changes) {
+            self.update_status_line_cwd_after_command(cwd);
         }
         // Mark that actual work was done (patch applied)
         self.transcript.had_work_activity = true;
@@ -273,4 +280,39 @@ impl ChatWidget {
             _ => {}
         }
     }
+}
+
+fn status_line_cwd_for_file_changes(
+    base_cwd: &Path,
+    changes: &[codex_app_server_protocol::FileUpdateChange],
+) -> Option<PathBuf> {
+    let mut dirs = changes
+        .iter()
+        .filter_map(|change| file_change_dir_for_status_line(base_cwd, &change.path));
+    let mut common = dirs.next()?;
+    for dir in dirs {
+        common = common_path_prefix(&common, &dir)?;
+    }
+    Some(common)
+}
+
+fn file_change_dir_for_status_line(base_cwd: &Path, path: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(path);
+    let path = if path.is_absolute() {
+        path
+    } else {
+        base_cwd.join(path)
+    };
+    path.parent().map(Path::to_path_buf)
+}
+
+fn common_path_prefix(left: &Path, right: &Path) -> Option<PathBuf> {
+    let mut common = PathBuf::new();
+    for (left_component, right_component) in left.components().zip(right.components()) {
+        if left_component != right_component {
+            break;
+        }
+        common.push(left_component.as_os_str());
+    }
+    (!common.as_os_str().is_empty()).then_some(common)
 }

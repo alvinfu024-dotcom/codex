@@ -12,7 +12,9 @@ use codex_app_server_protocol::CollabAgentStatus;
 use codex_app_server_protocol::CollabAgentTool;
 use codex_app_server_protocol::CollabAgentToolCallStatus;
 use codex_app_server_protocol::SubAgentActivityKind;
+use codex_app_server_protocol::ThreadActiveFlag;
 use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::ThreadStatus;
 use codex_protocol::ThreadId;
 use codex_protocol::openai_models::ReasoningEffort as ReasoningEffortConfig;
 use crossterm::event::KeyCode;
@@ -42,6 +44,8 @@ pub(crate) struct AgentPickerThreadEntry {
     pub(crate) is_running: bool,
     /// Whether the thread has emitted a close event and should render dimmed.
     pub(crate) is_closed: bool,
+    /// Most specific state label available for the sidebar/picker row.
+    pub(crate) status: AgentPickerThreadStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,13 +76,57 @@ pub(crate) struct SpawnRequestSummary {
     pub(crate) reasoning_effort: ReasoningEffortConfig,
 }
 
-pub(crate) fn agent_picker_status_dot_spans(is_closed: bool) -> Vec<Span<'static>> {
-    let dot = if is_closed {
-        "•".into()
-    } else {
-        "•".green()
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AgentPickerThreadStatus {
+    Idle,
+    Running,
+    WaitingOnUserInput,
+    WaitingOnApproval,
+    SystemError,
+    Closed,
+}
+
+impl AgentPickerThreadStatus {
+    pub(crate) fn from_thread_status(status: &ThreadStatus, is_closed: bool) -> Self {
+        if is_closed {
+            return Self::Closed;
+        }
+        match status {
+            ThreadStatus::Active { active_flags }
+                if active_flags.contains(&ThreadActiveFlag::WaitingOnApproval) =>
+            {
+                Self::WaitingOnApproval
+            }
+            ThreadStatus::Active { active_flags }
+                if active_flags.contains(&ThreadActiveFlag::WaitingOnUserInput) =>
+            {
+                Self::WaitingOnUserInput
+            }
+            ThreadStatus::Active { .. } => Self::Running,
+            ThreadStatus::Idle => Self::Idle,
+            ThreadStatus::SystemError => Self::SystemError,
+            ThreadStatus::NotLoaded => Self::Closed,
+        }
+    }
+
+    pub(crate) fn is_running(self) -> bool {
+        matches!(
+            self,
+            Self::Running | Self::WaitingOnUserInput | Self::WaitingOnApproval
+        )
+    }
+}
+
+pub(crate) fn agent_picker_status_dot_spans(status: AgentPickerThreadStatus) -> Vec<Span<'static>> {
+    let (dot, label): (Span<'static>, Span<'static>) = match status {
+        AgentPickerThreadStatus::Running => ("•".green().bold(), " running".green()),
+        AgentPickerThreadStatus::WaitingOnUserInput => ("•".yellow().bold(), " input".yellow()),
+        AgentPickerThreadStatus::WaitingOnApproval => ("•".yellow().bold(), " approval".yellow()),
+        AgentPickerThreadStatus::SystemError => ("•".red().bold(), " error".red()),
+        AgentPickerThreadStatus::Closed => ("•".dim(), " closed".dim()),
+        AgentPickerThreadStatus::Idle => ("•".dim(), " idle".dim()),
     };
-    vec![dot, " ".into()]
+    vec![dot, label, " ".into()]
 }
 
 pub(crate) fn format_agent_picker_item_name(

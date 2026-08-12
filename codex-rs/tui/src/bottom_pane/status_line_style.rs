@@ -39,6 +39,7 @@ impl StatusLineAccent {
             | StatusLineItem::Reasoning => Self::Model,
             StatusLineItem::CurrentDir | StatusLineItem::ProjectRoot => Self::Path,
             StatusLineItem::GitBranch
+            | StatusLineItem::McpServers
             | StatusLineItem::PullRequestNumber
             | StatusLineItem::BranchChanges => Self::Branch,
             StatusLineItem::Status => Self::State,
@@ -110,9 +111,11 @@ where
     let mut identity = Vec::new();
     let mut live_usage = Vec::new();
     let mut tokens = Vec::new();
+    let mut mcp = Vec::new();
 
     for segment @ (item, _) in segments {
         match item {
+            StatusLineItem::McpServers => mcp.push(segment),
             StatusLineItem::ContextRemaining
             | StatusLineItem::ContextUsed
             | StatusLineItem::FiveHourLimit
@@ -166,7 +169,8 @@ where
         | StatusLineItem::WeeklyLimit
         | StatusLineItem::UsedTokens
         | StatusLineItem::TotalInputTokens
-        | StatusLineItem::TotalOutputTokens => 6,
+        | StatusLineItem::TotalOutputTokens
+        | StatusLineItem::McpServers => 6,
     });
     tokens.sort_by_key(|(item, _)| match item {
         StatusLineItem::UsedTokens => 0,
@@ -178,6 +182,7 @@ where
         | StatusLineItem::CurrentDir
         | StatusLineItem::ProjectRoot
         | StatusLineItem::GitBranch
+        | StatusLineItem::McpServers
         | StatusLineItem::PullRequestNumber
         | StatusLineItem::BranchChanges
         | StatusLineItem::Status
@@ -207,7 +212,22 @@ where
     if let Some(line) = status_line_from_segments(tokens, use_theme_colors) {
         rows.push(line);
     }
+    if let Some(line) = status_dashboard_mcp_line(mcp, use_theme_colors) {
+        rows.push(line);
+    }
     rows
+}
+
+fn status_dashboard_mcp_line(
+    mut segments: Vec<(StatusLineItem, String)>,
+    use_theme_colors: bool,
+) -> Option<Line<'static>> {
+    if segments.is_empty() {
+        return None;
+    }
+
+    segments.sort_by(|(_, left), (_, right)| left.cmp(right));
+    status_line_from_segments(segments, use_theme_colors)
 }
 
 fn status_dashboard_usage_line(
@@ -581,6 +601,7 @@ mod tests {
                     StatusLineItem::TotalOutputTokens,
                     "Total output 3.7K".to_string(),
                 ),
+                (StatusLineItem::McpServers, "go-review".to_string()),
             ],
             /*use_theme_colors*/ true,
         );
@@ -591,6 +612,7 @@ mod tests {
                 "gpt-5.6-sol low · (258.4K context) · ~/src",
                 "Context ███░░░░░░░ 26% used · 74% left │ 5h awaiting data │ weekly █░░░░░░░░░ 10% used · 90% left (reset Aug 11, 19:10)",
                 "Current tokens 50.3K · Total input 185K · Total output 3.7K",
+                "go-review",
             ]
         );
     }

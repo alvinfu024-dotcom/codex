@@ -20,6 +20,7 @@
 //! updated or marked closed.
 
 use crate::multi_agents::AgentPickerThreadEntry;
+use crate::multi_agents::AgentPickerThreadStatus;
 use crate::multi_agents::SubAgentActivityDisplay;
 use crate::multi_agents::format_agent_picker_item_name;
 use crate::multi_agents::next_agent_shortcut;
@@ -119,6 +120,21 @@ impl AgentNavigationState {
         agent_role: Option<String>,
         is_closed: bool,
     ) {
+        let status = if is_closed {
+            AgentPickerThreadStatus::Closed
+        } else {
+            AgentPickerThreadStatus::Idle
+        };
+        self.upsert_with_status(thread_id, agent_nickname, agent_role, status);
+    }
+
+    pub(crate) fn upsert_with_status(
+        &mut self,
+        thread_id: ThreadId,
+        agent_nickname: Option<String>,
+        agent_role: Option<String>,
+        status: AgentPickerThreadStatus,
+    ) {
         if !self.threads.contains_key(&thread_id) {
             self.order.push(thread_id);
         }
@@ -133,8 +149,10 @@ impl AgentNavigationState {
                 agent_nickname,
                 agent_role,
                 agent_path: previous_agent_path,
-                is_running: previous_is_running && !is_closed,
-                is_closed,
+                is_running: status.is_running()
+                    || previous_is_running && status != AgentPickerThreadStatus::Closed,
+                is_closed: status == AgentPickerThreadStatus::Closed,
+                status,
             },
         );
     }
@@ -152,6 +170,7 @@ impl AgentNavigationState {
                     agent_path: None,
                     is_running: false,
                     is_closed: false,
+                    status: AgentPickerThreadStatus::Idle,
                 });
         entry.agent_path = Some(activity.agent_path);
         if activity.is_running_hint
@@ -159,9 +178,13 @@ impl AgentNavigationState {
             && !self.stopped_threads.contains(&activity.thread_id)
         {
             entry.is_running = true;
+            entry.status = AgentPickerThreadStatus::Running;
         } else {
             entry.is_running = false;
             self.stopped_threads.insert(activity.thread_id);
+            if !entry.is_closed {
+                entry.status = AgentPickerThreadStatus::Idle;
+            }
         }
     }
 
@@ -185,6 +208,13 @@ impl AgentNavigationState {
     pub(crate) fn set_running(&mut self, thread_id: ThreadId, is_running: bool) {
         if let Some(entry) = self.threads.get_mut(&thread_id) {
             entry.is_running = is_running;
+            if !entry.is_closed {
+                entry.status = if is_running {
+                    AgentPickerThreadStatus::Running
+                } else {
+                    AgentPickerThreadStatus::Idle
+                };
+            }
         }
     }
 
@@ -206,6 +236,7 @@ impl AgentNavigationState {
         if let Some(entry) = self.threads.get_mut(&thread_id) {
             entry.is_closed = true;
             entry.is_running = false;
+            entry.status = AgentPickerThreadStatus::Closed;
         } else {
             self.upsert(
                 thread_id, /*agent_nickname*/ None, /*agent_role*/ None,

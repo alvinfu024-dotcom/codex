@@ -2962,11 +2962,14 @@ async fn status_line_branch_refreshes_after_turn_complete() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     install_noop_workspace_command_runner(&mut chat);
     chat.config.tui_status_line = Some(vec!["git-branch".to_string()]);
+    chat.status_line_branch = Some("stale-branch".to_string());
     chat.status_line_branch_lookup_complete = true;
     chat.status_line_branch_pending = false;
 
     handle_turn_completed(&mut chat, "turn-1", /*duration_ms*/ None);
 
+    assert_eq!(chat.status_line_branch, None);
+    assert!(!chat.status_line_branch_lookup_complete);
     assert!(chat.status_line_branch_pending);
 }
 
@@ -2975,12 +2978,71 @@ async fn status_line_branch_refreshes_after_interrupt() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     install_noop_workspace_command_runner(&mut chat);
     chat.config.tui_status_line = Some(vec!["git-branch".to_string()]);
+    chat.status_line_branch = Some("stale-branch".to_string());
     chat.status_line_branch_lookup_complete = true;
     chat.status_line_branch_pending = false;
 
     handle_turn_interrupted(&mut chat, "turn-1");
 
+    assert_eq!(chat.status_line_branch, None);
+    assert!(!chat.status_line_branch_lookup_complete);
     assert!(chat.status_line_branch_pending);
+}
+
+#[tokio::test]
+async fn default_status_line_includes_current_git_branch() {
+    let (chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+
+    assert!(
+        chat.configured_status_line_items()
+            .contains(&"git-branch".to_string())
+    );
+}
+
+#[tokio::test]
+async fn legacy_dashboard_status_line_adds_git_branch_and_mcp() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.config.tui_status_line = Some(vec![
+        "model-with-reasoning".to_string(),
+        "current-dir".to_string(),
+        "context-used".to_string(),
+        "context-remaining".to_string(),
+        "context-window-size".to_string(),
+        "five-hour-limit".to_string(),
+        "weekly-limit".to_string(),
+        "used-tokens".to_string(),
+        "total-input-tokens".to_string(),
+        "total-output-tokens".to_string(),
+    ]);
+
+    assert_eq!(
+        chat.configured_status_line_items(),
+        vec![
+            "model-with-reasoning".to_string(),
+            "current-dir".to_string(),
+            "git-branch".to_string(),
+            "mcp".to_string(),
+            "context-used".to_string(),
+            "context-remaining".to_string(),
+            "context-window-size".to_string(),
+            "five-hour-limit".to_string(),
+            "weekly-limit".to_string(),
+            "used-tokens".to_string(),
+            "total-input-tokens".to_string(),
+            "total-output-tokens".to_string(),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn custom_status_line_does_not_add_git_branch_or_mcp() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.config.tui_status_line = Some(vec!["model-with-reasoning".to_string()]);
+
+    assert_eq!(
+        chat.configured_status_line_items(),
+        vec!["model-with-reasoning".to_string()]
+    );
 }
 
 #[tokio::test]
@@ -3000,6 +3062,74 @@ async fn status_line_follows_completed_command_cwd_and_refreshes_branch() {
     );
     assert_eq!(chat.status_line_branch, None);
     assert!(chat.status_line_branch_pending);
+}
+
+#[tokio::test]
+async fn status_line_follows_completed_file_change_common_directory() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    install_noop_workspace_command_runner(&mut chat);
+    chat.config.cwd = PathBuf::from("/workspace/repo").abs();
+    chat.current_cwd = Some(PathBuf::from("/workspace/repo"));
+    chat.status_line_branch = Some("stale-branch".to_string());
+    chat.status_line_branch_lookup_complete = true;
+    chat.status_line_branch_pending = false;
+
+    handle_patch_apply_end(
+        &mut chat,
+        "patch-1",
+        "turn-1",
+        std::collections::HashMap::from([
+            (
+                PathBuf::from("codex-rs/tui/src/chatwidget.rs"),
+                FileChange::Update {
+                    unified_diff: String::new(),
+                    move_path: None,
+                },
+            ),
+            (
+                PathBuf::from("codex-rs/tui/src/bottom_pane/status_line_style.rs"),
+                FileChange::Update {
+                    unified_diff: String::new(),
+                    move_path: None,
+                },
+            ),
+        ]),
+        AppServerPatchApplyStatus::Completed,
+    );
+
+    assert_eq!(
+        chat.current_cwd.as_deref(),
+        Some(std::path::Path::new("/workspace/repo/codex-rs/tui/src"))
+    );
+    assert_eq!(chat.status_line_branch, None);
+    assert!(!chat.status_line_branch_lookup_complete);
+    assert!(chat.status_line_branch_pending);
+}
+
+#[tokio::test]
+async fn status_line_does_not_follow_failed_file_change() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.config.cwd = PathBuf::from("/workspace/repo").abs();
+    chat.current_cwd = Some(PathBuf::from("/workspace/repo"));
+
+    handle_patch_apply_end(
+        &mut chat,
+        "patch-1",
+        "turn-1",
+        std::collections::HashMap::from([(
+            PathBuf::from("codex-rs/tui/src/chatwidget.rs"),
+            FileChange::Update {
+                unified_diff: String::new(),
+                move_path: None,
+            },
+        )]),
+        AppServerPatchApplyStatus::Failed,
+    );
+
+    assert_eq!(
+        chat.current_cwd.as_deref(),
+        Some(std::path::Path::new("/workspace/repo"))
+    );
 }
 
 fn install_noop_workspace_command_runner(chat: &mut ChatWidget) {
