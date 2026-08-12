@@ -12,7 +12,9 @@ use codex_app_server_protocol::CollabAgentStatus;
 use codex_app_server_protocol::CollabAgentTool;
 use codex_app_server_protocol::CollabAgentToolCallStatus;
 use codex_app_server_protocol::SubAgentActivityKind;
+use codex_app_server_protocol::ThreadActiveFlag;
 use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::ThreadStatus;
 use codex_protocol::ThreadId;
 use codex_protocol::openai_models::ReasoningEffort as ReasoningEffortConfig;
 use crossterm::event::KeyCode;
@@ -21,6 +23,8 @@ use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
 #[cfg(target_os = "macos")]
 use crossterm::event::KeyModifiers;
+use ratatui::style::Color;
+use ratatui::style::Style;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::text::Span;
@@ -42,6 +46,8 @@ pub(crate) struct AgentPickerThreadEntry {
     pub(crate) is_running: bool,
     /// Whether the thread has emitted a close event and should render dimmed.
     pub(crate) is_closed: bool,
+    /// Most specific state label available for the sidebar/picker row.
+    pub(crate) status: AgentPickerThreadStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,13 +78,62 @@ pub(crate) struct SpawnRequestSummary {
     pub(crate) reasoning_effort: ReasoningEffortConfig,
 }
 
-pub(crate) fn agent_picker_status_dot_spans(is_closed: bool) -> Vec<Span<'static>> {
-    let dot = if is_closed {
-        "•".into()
-    } else {
-        "•".green()
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AgentPickerThreadStatus {
+    Idle,
+    Running,
+    WaitingOnUserInput,
+    WaitingOnApproval,
+    SystemError,
+    Closed,
+}
+
+impl AgentPickerThreadStatus {
+    pub(crate) fn from_thread_status(status: &ThreadStatus, is_closed: bool) -> Self {
+        if is_closed {
+            return Self::Closed;
+        }
+        match status {
+            ThreadStatus::Active { active_flags }
+                if active_flags.contains(&ThreadActiveFlag::WaitingOnApproval) =>
+            {
+                Self::WaitingOnApproval
+            }
+            ThreadStatus::Active { active_flags }
+                if active_flags.contains(&ThreadActiveFlag::WaitingOnUserInput) =>
+            {
+                Self::WaitingOnUserInput
+            }
+            ThreadStatus::Active { .. } => Self::Running,
+            ThreadStatus::Idle => Self::Idle,
+            ThreadStatus::SystemError => Self::SystemError,
+            ThreadStatus::NotLoaded => Self::Closed,
+        }
+    }
+
+    pub(crate) fn is_running(self) -> bool {
+        matches!(
+            self,
+            Self::Running | Self::WaitingOnUserInput | Self::WaitingOnApproval
+        )
+    }
+}
+
+pub(crate) fn agent_picker_status_dot_spans(status: AgentPickerThreadStatus) -> Vec<Span<'static>> {
+    let (label, color) = match status {
+        AgentPickerThreadStatus::Running => ("running", Color::Green),
+        AgentPickerThreadStatus::WaitingOnUserInput => ("input", Color::Cyan),
+        AgentPickerThreadStatus::WaitingOnApproval => ("approval", Color::Yellow),
+        AgentPickerThreadStatus::SystemError => ("error", Color::Red),
+        AgentPickerThreadStatus::Idle => ("idle", Color::Gray),
+        AgentPickerThreadStatus::Closed => ("closed", Color::DarkGray),
     };
-    vec![dot, " ".into()]
+    let style = Style::default().fg(color);
+    vec![
+        Span::styled("•", style.add_modifier(ratatui::style::Modifier::BOLD)),
+        Span::styled(format!(" {label}"), style),
+        " ".into(),
+    ]
 }
 
 pub(crate) fn format_agent_picker_item_name(
@@ -933,6 +988,36 @@ mod tests {
         CollabAgentState {
             status,
             message: message.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn agent_picker_status_labels_use_distinct_colors() {
+        let cases = [
+            (AgentPickerThreadStatus::Running, " running", Some(Color::Green)),
+            (
+                AgentPickerThreadStatus::WaitingOnUserInput,
+                " input",
+                Some(Color::Cyan),
+            ),
+            (
+                AgentPickerThreadStatus::WaitingOnApproval,
+                " approval",
+                Some(Color::Yellow),
+            ),
+            (AgentPickerThreadStatus::SystemError, " error", Some(Color::Red)),
+            (AgentPickerThreadStatus::Idle, " idle", Some(Color::Gray)),
+            (
+                AgentPickerThreadStatus::Closed,
+                " closed",
+                Some(Color::DarkGray),
+            ),
+        ];
+
+        for (status, label, color) in cases {
+            let spans = agent_picker_status_dot_spans(status);
+            assert_eq!(spans[1].content.as_ref(), label);
+            assert_eq!(spans[1].style.fg, color);
         }
     }
 

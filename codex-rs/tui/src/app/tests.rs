@@ -38,6 +38,7 @@ use crate::history_cell::PlainHistoryCell;
 use crate::history_cell::UserHistoryCell;
 use crate::history_cell::new_session_info;
 use crate::multi_agents::AgentPickerThreadEntry;
+use crate::multi_agents::AgentPickerThreadStatus;
 use crate::multi_agents::SubAgentActivityDisplay;
 use assert_matches::assert_matches;
 
@@ -1336,7 +1337,7 @@ async fn token_usage_update_refreshes_status_line_with_runtime_context_window() 
 
     assert_eq!(
         app.chat_widget.status_line_text(),
-        Some("950K window".into())
+        Some("(950K context)".into())
     );
 }
 
@@ -1373,6 +1374,7 @@ async fn collab_receiver_notification_caches_thread_without_app_server_read() {
             agent_path: None,
             is_running: false,
             is_closed: false,
+            status: AgentPickerThreadStatus::Idle,
         })
     );
 }
@@ -1434,6 +1436,7 @@ async fn open_agent_picker_keeps_missing_threads_for_replay() -> Result<()> {
             agent_path: None,
             is_running: false,
             is_closed: true,
+            status: AgentPickerThreadStatus::Closed,
         })
     );
     assert_eq!(app.agent_navigation.ordered_thread_ids(), vec![thread_id]);
@@ -1469,6 +1472,7 @@ async fn open_agent_picker_preserves_cached_metadata_for_replay_threads() -> Res
             agent_path: None,
             is_running: false,
             is_closed: true,
+            status: AgentPickerThreadStatus::Closed,
         })
     );
     Ok(())
@@ -1500,6 +1504,7 @@ async fn open_agent_picker_preserves_running_hints_until_observed_completion() -
         agent_path: Some("/root/child".to_string()),
         is_running: true,
         is_closed: false,
+        status: AgentPickerThreadStatus::Running,
     };
     assert_eq!(app.agent_navigation.get(&thread_id), Some(&expected_entry));
     let status = loop {
@@ -1539,6 +1544,7 @@ async fn open_agent_picker_preserves_running_hints_until_observed_completion() -
     Box::pin(app.open_agent_picker(&mut app_server)).await;
 
     expected_entry.is_running = false;
+    expected_entry.status = AgentPickerThreadStatus::Idle;
     assert_eq!(app.agent_navigation.get(&thread_id), Some(&expected_entry));
     app.agent_navigation
         .record_sub_agent_activity(SubAgentActivityDisplay {
@@ -1557,6 +1563,7 @@ async fn open_agent_picker_preserves_running_hints_until_observed_completion() -
     Box::pin(app.open_agent_picker(&mut app_server)).await;
 
     expected_entry.is_running = true;
+    expected_entry.status = AgentPickerThreadStatus::Running;
     assert_eq!(app.agent_navigation.get(&thread_id), Some(&expected_entry));
     Ok(())
 }
@@ -1596,6 +1603,7 @@ async fn open_agent_picker_clears_running_hint_from_completed_snapshot() -> Resu
             agent_path: Some("/root/child".to_string()),
             is_running: false,
             is_closed: false,
+            status: AgentPickerThreadStatus::Idle,
         })
     );
     Ok(())
@@ -1669,6 +1677,7 @@ async fn open_agent_picker_refreshes_replay_only_path_backed_liveness() -> Resul
             agent_path: Some("/root/child".to_string()),
             is_running: false,
             is_closed: true,
+            status: AgentPickerThreadStatus::Closed,
         })
     );
     Ok(())
@@ -1725,6 +1734,7 @@ async fn open_agent_picker_marks_terminal_read_errors_closed() -> Result<()> {
             agent_path: None,
             is_running: false,
             is_closed: true,
+            status: AgentPickerThreadStatus::Closed,
         })
     );
     Ok(())
@@ -1765,6 +1775,7 @@ fn open_agent_picker_marks_loaded_threads_open() -> Result<()> {
                 agent_path: None,
                 is_running: false,
                 is_closed: false,
+                status: AgentPickerThreadStatus::Idle,
             })
         );
         Ok(())
@@ -1869,6 +1880,7 @@ fn selected_and_resumed_threads_use_server_capability_for_v1_and_v2_children() -
                 agent_path: Some("/root/child-0".to_string()),
                 is_running: true,
                 is_closed: false,
+                status: AgentPickerThreadStatus::Running,
             })
         );
         assert!(!app.agent_navigation.is_parent_owned(child_thread_ids[0]));
@@ -3516,6 +3528,7 @@ async fn inactive_thread_started_notification_initializes_replay_session() -> Re
             agent_path: None,
             is_running: false,
             is_closed: false,
+            status: AgentPickerThreadStatus::Idle,
         })
     );
 

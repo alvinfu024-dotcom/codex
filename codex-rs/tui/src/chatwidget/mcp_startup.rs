@@ -13,6 +13,7 @@ use super::ChatWidget;
 
 const MCP_STARTUP_SINGLE_HEADER_PREFIX: &str = "Booting MCP server:";
 const MCP_STARTUP_MULTI_HEADER_PREFIX: &str = "Starting MCP servers";
+const GO_REVIEW_MCP_SERVER_NAME: &str = "go-review";
 
 #[derive(Debug, Clone)]
 pub(crate) enum McpStartupStatus {
@@ -39,6 +40,9 @@ impl ChatWidget {
         complete_when_settled: bool,
     ) {
         let mut activated_pending_round = false;
+        self.mcp_server_statuses
+            .insert(server.clone(), status.clone());
+        self.refresh_status_line();
         let startup_status = if self.mcp_startup_ignore_updates_until_next_start {
             // Ignore-mode buffers the next plausible round so stale post-finish
             // updates cannot immediately reopen startup. A fresh `Starting`
@@ -179,7 +183,12 @@ impl ChatWidget {
     where
         I: IntoIterator<Item = String>,
     {
-        self.mcp_startup_expected_servers = Some(server_names.into_iter().collect());
+        let enabled_server_names = server_names.into_iter().collect::<BTreeSet<_>>();
+        self.mcp_server_statuses
+            .retain(|name, _| enabled_server_names.contains(name));
+        self.mcp_startup_expected_servers = Some(enabled_server_names.iter().cloned().collect());
+        self.mcp_enabled_server_names = enabled_server_names;
+        self.refresh_status_line();
     }
 
     pub(super) fn finish_mcp_startup(&mut self, failed: Vec<String>, cancelled: Vec<String>) {
@@ -261,6 +270,63 @@ impl ChatWidget {
                 .current_status
                 .header
                 .starts_with(MCP_STARTUP_MULTI_HEADER_PREFIX)
+    }
+
+    pub(super) fn mcp_status_line_text(&self) -> Option<String> {
+        let segments = self.mcp_status_line_segments();
+        segments.into_iter().next().map(|(_, value)| value)
+    }
+
+    pub(super) fn mcp_status_line_segments(
+        &self,
+    ) -> Vec<(crate::bottom_pane::StatusLineItem, String)> {
+        use crate::bottom_pane::StatusLineItem;
+
+        match self.mcp_server_statuses.get(GO_REVIEW_MCP_SERVER_NAME) {
+            Some(McpStartupStatus::Starting) => {
+                let total = self
+                    .mcp_enabled_server_names
+                    .len()
+                    .max(self.mcp_server_statuses.len());
+                let completed = self
+                    .mcp_server_statuses
+                    .values()
+                    .filter(|status| !matches!(status, McpStartupStatus::Starting))
+                    .count();
+                vec![(
+                    StatusLineItem::McpServers,
+                    format!("{GO_REVIEW_MCP_SERVER_NAME} starting ({completed}/{total})"),
+                )]
+            }
+            Some(McpStartupStatus::Ready) => {
+                vec![(
+                    StatusLineItem::McpServers,
+                    GO_REVIEW_MCP_SERVER_NAME.to_string(),
+                )]
+            }
+            Some(McpStartupStatus::Failed { .. }) => {
+                vec![(
+                    StatusLineItem::McpServers,
+                    format!("{GO_REVIEW_MCP_SERVER_NAME} failed"),
+                )]
+            }
+            Some(McpStartupStatus::Cancelled) => {
+                vec![(
+                    StatusLineItem::McpServers,
+                    format!("{GO_REVIEW_MCP_SERVER_NAME} cancelled"),
+                )]
+            }
+            None if self
+                .mcp_enabled_server_names
+                .contains(GO_REVIEW_MCP_SERVER_NAME) =>
+            {
+                vec![(
+                    StatusLineItem::McpServers,
+                    GO_REVIEW_MCP_SERVER_NAME.to_string(),
+                )]
+            }
+            None => Vec::new(),
+        }
     }
 
     pub(super) fn on_mcp_server_status_updated(
