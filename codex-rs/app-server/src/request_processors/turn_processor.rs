@@ -1,4 +1,5 @@
 use super::*;
+use crate::request_processors::thread_title::auto_thread_title_from_user_input;
 use codex_agent_extension::AgentInvocation;
 use codex_agent_extension::AgentRun;
 use codex_agent_extension::AgentRunner;
@@ -512,6 +513,7 @@ impl TurnRequestProcessor {
             .map(resolve_runtime_workspace_roots);
         let environment_selections =
             resolve_turn_environment_selections(self.thread_manager.as_ref(), params.environments)?;
+        let auto_thread_title = auto_thread_title_from_user_input(&params.input);
 
         // Map v2 input items to core input items.
         let mapped_items: Vec<CoreInputItem> = params
@@ -581,6 +583,14 @@ impl TurnRequestProcessor {
             }
         };
 
+        if started {
+            self.spawn_auto_name_thread_if_missing(
+                thread_id,
+                Arc::clone(&thread),
+                auto_thread_title,
+            );
+        }
+
         if turn_has_input && started {
             let config_snapshot = thread.config_snapshot().await;
             if config_snapshot.is_primary_environment_configured() {
@@ -611,6 +621,69 @@ impl TurnRequestProcessor {
         };
 
         Ok(TurnStartResponse { turn })
+    }
+
+    fn spawn_auto_name_thread_if_missing(
+        &self,
+        thread_id: ThreadId,
+        thread: Arc<CodexThread>,
+        title: Option<String>,
+    ) {
+        let Some(title) = title else {
+            return;
+        };
+
+        let thread_manager = Arc::clone(&self.thread_manager);
+        let outgoing = Arc::clone(&self.outgoing);
+        tokio::spawn(async move {
+            for attempt in 0..20 {
+                match thread
+                    .read_thread(
+                        /*include_archived*/ false, /*include_history*/ false,
+                    )
+                    .await
+                {
+                    Ok(stored_thread) if stored_thread.name.is_some() => return,
+                    Ok(_) => {
+                        match thread_manager
+                            .update_thread_metadata(
+                                thread_id,
+                                StoreThreadMetadataPatch {
+                                    name: Some(Some(title.clone())),
+                                    ..Default::default()
+                                },
+                                /*include_archived*/ false,
+                            )
+                            .await
+                        {
+                            Ok(_) => {
+                                outgoing
+                                    .send_server_notification(
+                                        ServerNotification::ThreadNameUpdated(
+                                            ThreadNameUpdatedNotification {
+                                                thread_id: thread_id.to_string(),
+                                                thread_name: Some(title),
+                                            },
+                                        ),
+                                    )
+                                    .await;
+                                return;
+                            }
+                            Err(err) if attempt + 1 == 20 => {
+                                tracing::warn!(error = %err, "failed to auto-name thread");
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                    Err(err) if attempt + 1 == 20 => {
+                        tracing::warn!(error = %err, "failed to read thread before auto-name");
+                    }
+                    Err(_) => {}
+                }
+
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        });
     }
 
     async fn build_environment_override(

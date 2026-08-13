@@ -44,6 +44,7 @@ use codex_config::types::MemoriesConfig;
 use codex_config::types::ModelAvailabilityNuxConfig;
 use codex_config::types::Notice;
 use codex_config::types::OAuthCredentialsStoreMode;
+use codex_config::types::PromptOptimizerConfigToml;
 use codex_config::types::ResumeCwdMode;
 use codex_config::types::SessionPickerViewMode;
 use codex_config::types::ToolSuggestConfig;
@@ -1044,6 +1045,44 @@ pub struct Config {
 
     /// OTEL configuration (exporter type, endpoint, headers, etc.).
     pub otel: codex_config::types::OtelConfig,
+
+    /// Local prompt observability and quality scoring.
+    pub prompt_optimizer: PromptOptimizerConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PromptOptimizerConfig {
+    pub enabled: bool,
+    pub langfuse_host: String,
+    pub public_key: String,
+    pub secret_key: String,
+    pub capture_content: bool,
+    pub redaction_enabled: bool,
+    pub max_input_chars: usize,
+    pub max_output_chars: usize,
+    pub timeout_ms: u64,
+}
+
+impl Default for PromptOptimizerConfig {
+    fn default() -> Self {
+        Self::from(PromptOptimizerConfigToml::default())
+    }
+}
+
+impl From<PromptOptimizerConfigToml> for PromptOptimizerConfig {
+    fn from(value: PromptOptimizerConfigToml) -> Self {
+        Self {
+            enabled: value.enabled,
+            langfuse_host: value.langfuse_host,
+            public_key: value.public_key,
+            secret_key: value.secret_key,
+            capture_content: value.capture_content,
+            redaction_enabled: value.redaction_enabled,
+            max_input_chars: value.max_input_chars,
+            max_output_chars: value.max_output_chars,
+            timeout_ms: value.timeout_ms,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -2855,6 +2894,52 @@ fn resolve_terminal_resize_reflow_config(config_toml: &ConfigToml) -> TerminalRe
     }
 }
 
+fn resolve_prompt_optimizer_config(
+    config_toml: Option<PromptOptimizerConfigToml>,
+) -> std::io::Result<PromptOptimizerConfig> {
+    let config = PromptOptimizerConfig::from(config_toml.unwrap_or_default());
+    if !config.enabled {
+        return Ok(config);
+    }
+    if config.langfuse_host.trim().is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "prompt_optimizer.langfuse_host must not be empty when enabled",
+        ));
+    }
+    if config.public_key.trim().is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "prompt_optimizer.public_key must not be empty when enabled",
+        ));
+    }
+    if config.secret_key.trim().is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "prompt_optimizer.secret_key must not be empty when enabled",
+        ));
+    }
+    if config.max_input_chars == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "prompt_optimizer.max_input_chars must be positive",
+        ));
+    }
+    if config.max_output_chars == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "prompt_optimizer.max_output_chars must be positive",
+        ));
+    }
+    if config.timeout_ms == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "prompt_optimizer.timeout_ms must be positive",
+        ));
+    }
+    Ok(config)
+}
+
 fn code_mode_toml_config(features: Option<&FeaturesToml>) -> Option<&CodeModeConfigToml> {
     match features?.code_mode.as_ref()? {
         FeatureToml::Enabled(_) => None,
@@ -4001,6 +4086,7 @@ impl Config {
         )
         .map_err(std::io::Error::from)?;
         let otel = otel::resolve_config(cfg.otel.unwrap_or_default(), &mut startup_warnings);
+        let prompt_optimizer = resolve_prompt_optimizer_config(cfg.prompt_optimizer)?;
         let config = Self {
             model,
             service_tier,
@@ -4240,6 +4326,7 @@ impl Config {
                 .map(|t| t.keymap.clone())
                 .unwrap_or_default(),
             otel,
+            prompt_optimizer,
         };
         Ok(config)
         })

@@ -218,6 +218,14 @@ impl RequestBuilder {
         self.map(|builder| builder.bearer_auth(token))
     }
 
+    pub fn basic_auth<U, P>(self, username: U, password: Option<P>) -> Self
+    where
+        U: Display,
+        P: Display,
+    {
+        self.map(|builder| builder.basic_auth(username, password))
+    }
+
     pub fn timeout(self, timeout: Duration) -> Self {
         self.map(|builder| builder.timeout(timeout))
     }

@@ -12694,3 +12694,31 @@ fn sqlite_home_env_conflict_reports_an_override() -> std::io::Result<()> {
 
     Ok(())
 }
+
+#[test]
+fn prompt_optimizer_config_defaults_to_disabled() -> std::io::Result<()> {
+    let cfg = ConfigToml::default();
+    let resolved = super::resolve_prompt_optimizer_config(cfg.prompt_optimizer)?;
+
+    assert_eq!(resolved, super::PromptOptimizerConfig::default());
+    assert!(!resolved.enabled);
+    assert!(!resolved.capture_content);
+    Ok(())
+}
+
+#[test]
+fn prompt_optimizer_enabled_requires_credentials() {
+    let cfg = codex_config::types::PromptOptimizerConfigToml {
+        enabled: true,
+        ..Default::default()
+    };
+
+    let err = super::resolve_prompt_optimizer_config(Some(cfg))
+        .expect_err("enabled prompt optimizer must require credentials");
+
+    assert!(
+        err.to_string()
+            .contains("prompt_optimizer.public_key must not be empty"),
+        "unexpected error: {err}"
+    );
+}

@@ -36,6 +36,7 @@ use crate::image_preparation::ImageResizeNoticeMode;
 use crate::image_preparation::prepare_response_items as prepare_image_response_items;
 use crate::image_preparation::unified_image_budget_enabled;
 use crate::parse_turn_item;
+use crate::prompt_optimizer::PromptOptimizerTurnFinish;
 use crate::realtime_conversation::RealtimeConversationManager;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnEnvironment;
@@ -1924,6 +1925,8 @@ impl Session {
                 .await
                 .replace(error.clone());
         }
+        self.capture_prompt_optimizer_event(turn_context, &legacy_source)
+            .await;
         self.services
             .rollout_thread_trace
             .record_codex_turn_event(&turn_context.sub_id, &legacy_source);
@@ -1952,6 +1955,40 @@ impl Session {
                 msg: legacy,
             };
             self.send_event_raw(legacy_event).await;
+        }
+    }
+
+    async fn capture_prompt_optimizer_event(&self, turn_context: &TurnContext, msg: &EventMsg) {
+        let Some(collector) = turn_context.prompt_optimizer.as_ref() else {
+            return;
+        };
+
+        match msg {
+            EventMsg::UserMessage(event) => {
+                collector.record_user_message(&event.message).await;
+            }
+            EventMsg::AgentMessage(event) => {
+                collector.record_agent_message(&event.message).await;
+            }
+            EventMsg::TurnComplete(event) => {
+                let error_message = event.error.as_ref().map(|error| error.message.clone());
+                let snapshot = collector
+                    .finish(PromptOptimizerTurnFinish {
+                        thread_id: self.thread_id(),
+                        turn_id: event.turn_id.clone(),
+                        model: turn_context.model_info.slug.clone(),
+                        provider: turn_context.config.model_provider_id.clone(),
+                        duration_ms: event.duration_ms,
+                        fallback_output: event.last_agent_message.clone(),
+                        error_message,
+                    })
+                    .await;
+                self.services.prompt_optimizer.submit(snapshot);
+            }
+            EventMsg::Error(event) if event.affects_turn_status() => {
+                collector.record_error(&event.message).await;
+            }
+            _ => {}
         }
     }
 

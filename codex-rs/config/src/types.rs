@@ -879,6 +879,61 @@ pub struct PluginMcpServerConfig {
     pub tools: HashMap<String, McpServerToolConfig>,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PromptOptimizerConfigToml {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_prompt_optimizer_langfuse_host")]
+    pub langfuse_host: String,
+    #[serde(default)]
+    pub public_key: String,
+    #[serde(default)]
+    pub secret_key: String,
+    #[serde(default)]
+    pub capture_content: bool,
+    #[serde(default = "default_enabled")]
+    pub redaction_enabled: bool,
+    #[serde(default = "default_prompt_optimizer_max_input_chars")]
+    pub max_input_chars: usize,
+    #[serde(default = "default_prompt_optimizer_max_output_chars")]
+    pub max_output_chars: usize,
+    #[serde(default = "default_prompt_optimizer_timeout_ms")]
+    pub timeout_ms: u64,
+}
+
+impl Default for PromptOptimizerConfigToml {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            langfuse_host: default_prompt_optimizer_langfuse_host(),
+            public_key: String::new(),
+            secret_key: String::new(),
+            capture_content: false,
+            redaction_enabled: true,
+            max_input_chars: default_prompt_optimizer_max_input_chars(),
+            max_output_chars: default_prompt_optimizer_max_output_chars(),
+            timeout_ms: default_prompt_optimizer_timeout_ms(),
+        }
+    }
+}
+
+fn default_prompt_optimizer_langfuse_host() -> String {
+    "http://localhost:3000".to_string()
+}
+
+const fn default_prompt_optimizer_max_input_chars() -> usize {
+    12_000
+}
+
+const fn default_prompt_optimizer_max_output_chars() -> usize {
+    12_000
+}
+
+const fn default_prompt_optimizer_timeout_ms() -> u64 {
+    2_000
+}
+
 impl Default for PluginMcpServerConfig {
     fn default() -> Self {
         Self {

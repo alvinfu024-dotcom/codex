@@ -1,0 +1,92 @@
+# 设计：本地 Prompt Optimizer 观测 MVP
+
+## 总体方案
+
+第一阶段以“观测和评分”为边界，不改变模型输入，不做记忆回灌。
+
+推荐实现路径：
+
+1. 在配置层新增 `prompt_optimizer` 配置块。
+2. 在核心 turn 生命周期中收集本轮 prompt、最终输出和模型请求元数据。
+3. 通过独立 reporter 异步上报到本地 Langfuse v4。
+4. 使用本地规则评分器生成 prompt score。
+5. trace 通过 Langfuse OTLP `/api/public/otel/v1/traces` 写入，score 通过 `/api/public/ingestion` 写入。
+
+## 配置
+
+建议配置项：
+
+```toml
+[prompt_optimizer]
+enabled = false
+langfuse_host = "http://localhost:3000"
+public_key = ""
+secret_key = ""
+capture_content = false
+redaction_enabled = true
+max_input_chars = 12000
+max_output_chars = 12000
+```
+
+配置原则：
+
+- 默认关闭。
+- `capture_content` 默认关闭，避免意外采集正文。
+- 密钥不得硬编码到源码或测试快照。
+- 所有正文必须经过长度上限控制。
+
+## 数据模型
+
+一次上报事件建议包含：
+
+- `thread_id`
+- `turn_id`
+- `model`
+- `provider`
+- `latency_ms`
+- `status`
+- `error_message`
+- `input`
+- `output`
+- `score`
+- `score_reasons`
+
+输入和输出内容在 `capture_content = false` 时应为空或仅保留摘要元数据。
+
+## 评分器
+
+第一阶段使用规则版评分，不依赖额外模型调用。
+
+建议维度：
+
+- `clarity`：目标是否明确。
+- `specificity`：是否包含范围、约束、目标文件或命令。
+- `context_quality`：是否提供错误日志、截图、现象、环境等上下文。
+- `actionability`：是否能直接执行。
+- `followup_risk`：是否大概率需要追问。
+
+评分结果应可解释，每个低分维度都给出短原因。
+
+## 上报策略
+
+- 上报必须异步执行。
+- Langfuse v4 trace 上报必须使用 OTLP 路径；旧 ingestion `trace-create` 在 `events_only` 模式下会被拒绝。
+- 上报失败不得影响模型请求和 UI 响应。
+- 失败应记录 warning，并包含失败阶段和可诊断错误。
+- reporter 应具备明确的超时，避免后台任务长期挂起。
+
+## 隐私与安全
+
+- 默认不采集正文。
+- 正文采集需显式启用。
+- 上报前应提供脱敏扩展点，至少预留密钥、token、邮箱、长路径和超长内容处理。
+- 本阶段不将历史 prompt/output 注入模型上下文。
+
+## 后续扩展
+
+后续 change 可新增：
+
+- `prompt_coach_memory` 本地经验记忆。
+- 从 Langfuse 高低分样本提炼短规则。
+- 将短规则按硬上限注入后续任务上下文。
+- Langfuse Dataset/Experiment 自动对比。

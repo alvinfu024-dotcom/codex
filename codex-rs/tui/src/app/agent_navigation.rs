@@ -538,9 +538,7 @@ mod tests {
         );
 
         assert!(state.get(&thread_id).is_some_and(|entry| {
-            !entry.is_running
-                && entry.is_closed
-                && entry.status == AgentPickerThreadStatus::Closed
+            !entry.is_running && entry.is_closed && entry.status == AgentPickerThreadStatus::Closed
         }));
     }
 

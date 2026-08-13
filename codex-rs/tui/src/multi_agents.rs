@@ -994,7 +994,11 @@ mod tests {
     #[test]
     fn agent_picker_status_labels_use_distinct_colors() {
         let cases = [
-            (AgentPickerThreadStatus::Running, " running", Some(Color::Green)),
+            (
+                AgentPickerThreadStatus::Running,
+                " running",
+                Some(Color::Green),
+            ),
             (
                 AgentPickerThreadStatus::WaitingOnUserInput,
                 " input",
@@ -1005,7 +1009,11 @@ mod tests {
                 " approval",
                 Some(Color::Yellow),
             ),
-            (AgentPickerThreadStatus::SystemError, " error", Some(Color::Red)),
+            (
+                AgentPickerThreadStatus::SystemError,
+                " error",
+                Some(Color::Red),
+            ),
             (AgentPickerThreadStatus::Idle, " idle", Some(Color::Gray)),
             (
                 AgentPickerThreadStatus::Closed,

@@ -21,6 +21,7 @@ use crate::types::Notice;
 use crate::types::OAuthCredentialsStoreMode;
 use crate::types::OtelConfigToml;
 use crate::types::PluginConfig;
+use crate::types::PromptOptimizerConfigToml;
 use crate::types::SandboxWorkspaceWrite;
 use crate::types::ShellEnvironmentPolicyToml;
 use crate::types::SkillsConfig;
@@ -498,6 +499,10 @@ pub struct ConfigToml {
 
     /// OTEL configuration.
     pub otel: Option<OtelConfigToml>,
+
+    /// Local prompt quality observability and scoring.
+    #[serde(default)]
+    pub prompt_optimizer: Option<PromptOptimizerConfigToml>,
 
     /// Windows-specific configuration.
     #[serde(default)]
