@@ -50,6 +50,7 @@ mod client;
 mod client_websockets;
 mod cloud_config;
 mod code_mode;
+mod code_mode_auto_wait;
 mod code_mode_elicitation;
 mod codex_delegate;
 mod collaboration_instructions;

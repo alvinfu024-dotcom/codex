@@ -501,6 +501,21 @@ pub(crate) async fn run_turn(
 
                 if !needs_follow_up {
                     last_agent_message = sampling_request_last_agent_message;
+                    if last_agent_message.as_deref().is_none_or(str::is_empty) {
+                        match crate::tools::code_mode::maybe_auto_wait_live_cells(
+                            &sess,
+                            &turn_context,
+                            &cancellation_token,
+                        )
+                        .await
+                        {
+                            crate::tools::code_mode::AutoWaitOutcome::Waited => continue,
+                            crate::tools::code_mode::AutoWaitOutcome::Cancelled => {
+                                return Err(CodexErr::TurnAborted);
+                            }
+                            crate::tools::code_mode::AutoWaitOutcome::NoLiveCells => {}
+                        }
+                    }
                     let stop_outcome = run_turn_stop_hooks(
                         &sess,
                         &turn_context,

@@ -4,6 +4,21 @@ use super::*;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
+async fn default_terminal_title_includes_generated_thread_title_snapshot() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.thread_name = Some("Implement multi-window task reminders".to_string());
+
+    chat.refresh_terminal_title();
+
+    assert_chatwidget_snapshot!(
+        "default_terminal_title_includes_generated_thread_title",
+        chat.last_terminal_title
+            .as_deref()
+            .expect("default terminal title")
+    );
+}
+
+#[tokio::test]
 async fn terminal_title_shows_action_required_while_exec_approval_is_pending() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.bottom_pane.set_task_running(/*running*/ true);

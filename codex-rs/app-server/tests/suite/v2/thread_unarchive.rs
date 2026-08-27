@@ -198,12 +198,12 @@ async fn thread_unarchive_moves_rollout_back_into_sessions_directory() -> Result
     );
     assert_eq!(unarchived_thread.status, ThreadStatus::NotLoaded);
 
-    // Wire contract: thread title field is `name`, serialized as null when unset.
+    // Archiving and unarchiving preserve the automatically generated title.
     let thread_json = unarchive_result
         .get("thread")
         .and_then(Value::as_object)
         .expect("thread/unarchive result.thread must be an object");
-    assert_eq!(unarchived_thread.name, None);
+    assert_eq!(unarchived_thread.name, Some("materialize".to_string()));
     assert_eq!(
         thread_json.get("section"),
         Some(&serde_json::to_value(&pinned_section)?)
@@ -214,8 +214,8 @@ async fn thread_unarchive_moves_rollout_back_into_sessions_directory() -> Result
     );
     assert_eq!(
         thread_json.get("name"),
-        Some(&Value::Null),
-        "thread/unarchive must serialize `name: null` when unset"
+        Some(&Value::String("materialize".to_string())),
+        "thread/unarchive must preserve the generated thread name"
     );
 
     let rollout_path_display = rollout_path.display();

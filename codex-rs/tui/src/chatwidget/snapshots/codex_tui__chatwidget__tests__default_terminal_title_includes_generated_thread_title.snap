@@ -1,0 +1,5 @@
+---
+source: tui/src/chatwidget/tests/terminal_title.rs
+expression: "chat.last_terminal_title.as_deref().expect(\"default terminal title\")"
+---
+Implement multi-window task reminders | project

@@ -6,7 +6,7 @@ node_modules
 
 # Keep pnpm-lock.yaml
 !pnpm-lock.yaml
-
+bin/
 # build
 dist/
 /target/

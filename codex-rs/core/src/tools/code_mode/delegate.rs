@@ -46,12 +46,17 @@ impl CodeModeDispatchBroker {
     }
 
     pub(super) fn active_cell_ids(&self) -> Vec<CellId> {
-        self.dispatch_gates
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .keys()
-            .cloned()
-            .collect()
+        self.live_cell_ids()
+    }
+
+    pub(super) fn live_cell_ids(&self) -> Vec<CellId> {
+        let dispatch_gates = match self.dispatch_gates.lock() {
+            Ok(dispatch_gates) => dispatch_gates,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let mut cell_ids = dispatch_gates.keys().cloned().collect::<Vec<_>>();
+        cell_ids.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        cell_ids
     }
 
     pub(super) fn start_turn_worker(

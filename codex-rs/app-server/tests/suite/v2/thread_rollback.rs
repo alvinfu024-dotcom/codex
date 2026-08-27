@@ -233,17 +233,17 @@ async fn thread_rollback_drops_last_turns_and_persists_to_rollout() -> Result<()
         thread: rolled_back_thread,
     } = to_response::<ThreadRollbackResponse>(rollback_resp)?;
 
-    // Wire contract: thread title field is `name`, serialized as null when unset.
+    // Rolling back turns preserves the automatically generated thread title.
     let thread_json = rollback_result
         .get("thread")
         .and_then(Value::as_object)
         .expect("thread/rollback result.thread must be an object");
-    assert_eq!(rolled_back_thread.name, None);
+    assert_eq!(rolled_back_thread.name, Some("First".to_string()));
     assert_eq!(rolled_back_thread.session_id, thread.session_id);
     assert_eq!(
         thread_json.get("name"),
-        Some(&Value::Null),
-        "thread/rollback must serialize `name: null` when unset"
+        Some(&Value::String("First".to_string())),
+        "thread/rollback must preserve the generated thread name"
     );
     assert_eq!(
         thread_json.get("sessionId").and_then(Value::as_str),

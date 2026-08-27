@@ -1,3 +1,4 @@
+mod auto_wait;
 mod delegate;
 mod execute_handler;
 pub(crate) mod execute_spec;
@@ -45,6 +46,8 @@ use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_output_truncation::formatted_truncate_text_content_items_with_policy;
 use codex_utils_output_truncation::truncate_function_output_items_with_policy;
 
+pub(crate) use auto_wait::AutoWaitOutcome;
+pub(crate) use auto_wait::maybe_auto_wait_live_cells;
 use delegate::CodeModeDispatchBroker;
 use delegate::CodeModeDispatchWorker;
 pub(crate) use execute_handler::CodeModeExecuteHandler;
@@ -182,6 +185,10 @@ impl CodeModeService {
 
     pub(crate) fn finish_cell_dispatch(&self, cell_id: &CellId) {
         self.dispatch_broker.close_cell(cell_id);
+    }
+
+    pub(crate) fn live_cell_ids(&self) -> Vec<CellId> {
+        self.dispatch_broker.live_cell_ids()
     }
 
     pub(crate) fn start_turn_worker(
