@@ -1,17 +1,21 @@
 use crate::config::PromptOptimizerConfig;
+use crate::prompt_optimizer_local_evaluator::evaluate_prompt_with_local_model;
+use crate::prompt_optimizer_local_evaluator::local_evaluator_score_payload;
 use codex_http_client::ClientRouteClass;
 use codex_http_client::HttpClient;
 use codex_http_client::HttpClientFactory;
+use codex_http_client::HttpResponse;
 use codex_protocol::ThreadId;
 use serde::Serialize;
+use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-const LANGFUSE_INGESTION_PATH: &str = "/api/public/ingestion";
 const LANGFUSE_OTLP_TRACES_PATH: &str = "/api/public/otel/v1/traces";
+const LANGFUSE_SCORES_PATH: &str = "/api/public/scores";
 const MIN_GOOD_PROMPT_WORDS: usize = 8;
 const SHORT_PROMPT_WORDS: usize = 4;
 const DEFAULT_SCORE_COMMENT_MAX_CHARS: usize = 500;
@@ -292,25 +296,10 @@ pub(crate) fn capture_text(
 }
 
 fn redact_sensitive_text(text: &str) -> String {
-    text.split_whitespace()
-        .map(|token| {
-            let lower = token.to_ascii_lowercase();
-            if lower.contains("api_key")
-                || lower.contains("apikey")
-                || lower.contains("secret")
-                || lower.contains("token")
-                || lower.starts_with("sk-")
-            {
-                "[REDACTED]"
-            } else {
-                token
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    crate::sensitive_data::redact_sensitive_text(text)
 }
 
-fn truncate_chars(text: &str, max_chars: usize) -> String {
+pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     let mut truncated = text.chars().take(max_chars + 1).collect::<String>();
     if truncated.chars().count() <= max_chars {
         return truncated;
@@ -342,11 +331,9 @@ async fn send_langfuse_event(
         .json(&langfuse_otlp_trace_payload(&snapshot, &trace_id))
         .send()
         .await?;
-    if !trace_response.status().is_success() {
-        anyhow::bail!("Langfuse OTLP trace returned {}", trace_response.status());
-    }
+    ensure_langfuse_success(trace_response, "OTLP trace").await?;
 
-    let score_url = langfuse_url(&config.langfuse_host, LANGFUSE_INGESTION_PATH);
+    let score_url = langfuse_url(&config.langfuse_host, LANGFUSE_SCORES_PATH);
     let score_response = client
         .post(score_url)
         .basic_auth(&config.public_key, Some(&config.secret_key))
@@ -354,13 +341,64 @@ async fn send_langfuse_event(
         .json(&langfuse_score_payload(&snapshot, &trace_id))
         .send()
         .await?;
-    if !score_response.status().is_success() {
-        anyhow::bail!(
-            "Langfuse score ingestion returned {}",
-            score_response.status()
-        );
+    ensure_langfuse_success(score_response, "score").await?;
+    if config.local_evaluator.enabled {
+        report_local_evaluator_score(client, config, &snapshot, &trace_id).await?;
     }
     Ok(())
+}
+
+async fn report_local_evaluator_score(
+    client: &HttpClient,
+    config: &PromptOptimizerConfig,
+    snapshot: &PromptOptimizerTurnSnapshot,
+    trace_id: &str,
+) -> anyhow::Result<()> {
+    let analysis =
+        evaluate_prompt_with_local_model(client, &config.local_evaluator, snapshot).await?;
+    let score_url = langfuse_url(&config.langfuse_host, LANGFUSE_SCORES_PATH);
+    let response = client
+        .post(score_url)
+        .basic_auth(&config.public_key, Some(&config.secret_key))
+        .timeout(Duration::from_millis(config.timeout_ms))
+        .json(&local_evaluator_score_payload(
+            snapshot, trace_id, &analysis,
+        ))
+        .send()
+        .await?;
+    ensure_langfuse_success(response, "local evaluator score").await
+}
+
+async fn ensure_langfuse_success(response: HttpResponse, event_kind: &str) -> anyhow::Result<()> {
+    let status = response.status();
+    let body = response.text().await?;
+    if !status.is_success() {
+        anyhow::bail!("Langfuse {event_kind} returned {status}: {body}");
+    }
+    if body.trim().is_empty() {
+        return Ok(());
+    }
+    let Ok(value) = serde_json::from_str::<Value>(&body) else {
+        return Ok(());
+    };
+    if let Some(message) = langfuse_response_errors_message(&value) {
+        anyhow::bail!("Langfuse {event_kind} returned errors: {message}");
+    }
+    Ok(())
+}
+
+fn langfuse_response_errors_message(value: &Value) -> Option<String> {
+    let errors = value.get("errors")?.as_array()?;
+    if errors.is_empty() {
+        return None;
+    }
+    Some(
+        errors
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("; "),
+    )
 }
 
 fn langfuse_url(host: &str, path: &str) -> String {
@@ -380,7 +418,7 @@ fn langfuse_trace_id(snapshot: &PromptOptimizerTurnSnapshot) -> String {
     .to_string()
 }
 
-fn langfuse_span_id(snapshot: &PromptOptimizerTurnSnapshot) -> String {
+pub(crate) fn langfuse_span_id(snapshot: &PromptOptimizerTurnSnapshot) -> String {
     Uuid::new_v5(
         &Uuid::NAMESPACE_URL,
         format!("{}:{}:span", snapshot.thread_id, snapshot.turn_id).as_bytes(),
@@ -449,17 +487,13 @@ pub(crate) fn langfuse_score_payload(
         DEFAULT_SCORE_COMMENT_MAX_CHARS,
     );
     json!({
-        "batch": [{
-            "id": format!("{}-score", snapshot.turn_id),
-            "type": "score-create",
-            "timestamp": chrono::Utc::now().to_rfc3339(),
-            "body": {
-                "traceId": trace_id,
-                "name": "prompt_quality",
-                "value": f64::from(snapshot.score.total) / 100.0,
-                "comment": score_comment
-            }
-        }]
+        "id": format!("{}-score", snapshot.turn_id),
+        "traceId": trace_id,
+        "observationId": langfuse_span_id(snapshot),
+        "name": "prompt_quality",
+        "value": f64::from(snapshot.score.total) / 100.0,
+        "dataType": "NUMERIC",
+        "comment": score_comment
     })
 }
 

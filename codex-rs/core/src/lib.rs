@@ -87,6 +87,8 @@ pub use plugins::plugins_manager_for_config;
 #[doc(hidden)]
 pub(crate) mod prompt_debug;
 mod prompt_optimizer;
+mod prompt_optimizer_local_evaluator;
+mod sensitive_data;
 #[doc(hidden)]
 pub use prompt_debug::build_prompt_input;
 pub(crate) mod mentions {

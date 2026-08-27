@@ -2829,9 +2829,29 @@
           "default": false,
           "type": "boolean"
         },
+        "intercept_sensitive_data": {
+          "default": false,
+          "description": "Redact detected credentials before text is included in a model request.",
+          "type": "boolean"
+        },
         "langfuse_host": {
           "default": "http://localhost:3000",
           "type": "string"
+        },
+        "local_evaluator": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PromptOptimizerLocalEvaluatorConfigToml"
+            }
+          ],
+          "default": {
+            "base_url": "http://127.0.0.1:4000/v1",
+            "enabled": false,
+            "max_input_chars": 12000,
+            "max_output_chars": 12000,
+            "model": "",
+            "timeout_ms": 30000
+          }
         },
         "max_input_chars": {
           "default": 12000,
@@ -2859,6 +2879,42 @@
         },
         "timeout_ms": {
           "default": 2000,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "PromptOptimizerLocalEvaluatorConfigToml": {
+      "additionalProperties": false,
+      "properties": {
+        "base_url": {
+          "default": "http://127.0.0.1:4000/v1",
+          "type": "string"
+        },
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "max_input_chars": {
+          "default": 12000,
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "max_output_chars": {
+          "default": 12000,
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "model": {
+          "default": "",
+          "type": "string"
+        },
+        "timeout_ms": {
+          "default": 30000,
           "format": "uint64",
           "minimum": 0.0,
           "type": "integer"

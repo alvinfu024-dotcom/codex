@@ -10,7 +10,8 @@
 2. 在核心 turn 生命周期中收集本轮 prompt、最终输出和模型请求元数据。
 3. 通过独立 reporter 异步上报到本地 Langfuse v4。
 4. 使用本地规则评分器生成 prompt score。
-5. trace 通过 Langfuse OTLP `/api/public/otel/v1/traces` 写入，score 通过 `/api/public/ingestion` 写入。
+5. 可选启用本地 OpenAI-compatible 模型异步分析 prompt，生成 LLM score 和优化建议。
+6. trace 通过 Langfuse OTLP `/api/public/otel/v1/traces` 写入，score 通过 v4 兼容的 `/api/public/scores` 写入。
 
 ## 配置
 
@@ -24,6 +25,14 @@ public_key = ""
 secret_key = ""
 capture_content = false
 redaction_enabled = true
+max_input_chars = 12000
+max_output_chars = 12000
+
+[prompt_optimizer.local_evaluator]
+enabled = false
+base_url = "http://127.0.0.1:4000/v1"
+model = ""
+timeout_ms = 30000
 max_input_chars = 12000
 max_output_chars = 12000
 ```
@@ -50,6 +59,9 @@ max_output_chars = 12000
 - `output`
 - `score`
 - `score_reasons`
+- `llm_score`
+- `llm_score_reasons`
+- `llm_suggestions`
 
 输入和输出内容在 `capture_content = false` 时应为空或仅保留摘要元数据。
 
@@ -67,10 +79,23 @@ max_output_chars = 12000
 
 评分结果应可解释，每个低分维度都给出短原因。
 
+## 本地模型分析
+
+本地模型分析默认关闭。启用后，reporter 在主 turn 完成后后台调用 OpenAI-compatible `/chat/completions` endpoint，请求本地模型返回结构化 JSON。
+
+要求：
+
+- 不阻塞主 turn，不影响 Codex 正常回答。
+- 超时、非 JSON、HTTP 错误或 Langfuse score 写入失败只记录 warning。
+- 复用正文采集、脱敏和长度上限策略。
+- 不将 evaluator 请求作为普通 Codex generation 重新采集，避免递归观测污染。
+- 保留规则分 `prompt_quality`，额外写入模型分 `prompt_quality_llm`，便于对比两类评分。
+
 ## 上报策略
 
 - 上报必须异步执行。
-- Langfuse v4 trace 上报必须使用 OTLP 路径；旧 ingestion `trace-create` 在 `events_only` 模式下会被拒绝。
+- Langfuse v4 trace 上报必须使用 OTLP 路径；旧 ingestion `trace-create` 和 `score-create` 在 `events_only` 模式下可能被拒绝或不落库。
+- score 上报必须使用 `/api/public/scores`，并检查返回体中的 `errors` 字段，避免 HTTP 2xx 但单条事件失败被静默忽略。
 - 上报失败不得影响模型请求和 UI 响应。
 - 失败应记录 warning，并包含失败阶段和可诊断错误。
 - reporter 应具备明确的超时，避免后台任务长期挂起。

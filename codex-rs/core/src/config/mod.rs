@@ -45,6 +45,7 @@ use codex_config::types::ModelAvailabilityNuxConfig;
 use codex_config::types::Notice;
 use codex_config::types::OAuthCredentialsStoreMode;
 use codex_config::types::PromptOptimizerConfigToml;
+use codex_config::types::PromptOptimizerLocalEvaluatorConfigToml;
 use codex_config::types::ResumeCwdMode;
 use codex_config::types::SessionPickerViewMode;
 use codex_config::types::ToolSuggestConfig;
@@ -1058,9 +1059,21 @@ pub struct PromptOptimizerConfig {
     pub secret_key: String,
     pub capture_content: bool,
     pub redaction_enabled: bool,
+    pub intercept_sensitive_data: bool,
     pub max_input_chars: usize,
     pub max_output_chars: usize,
     pub timeout_ms: u64,
+    pub local_evaluator: PromptOptimizerLocalEvaluatorConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PromptOptimizerLocalEvaluatorConfig {
+    pub enabled: bool,
+    pub base_url: String,
+    pub model: String,
+    pub timeout_ms: u64,
+    pub max_input_chars: usize,
+    pub max_output_chars: usize,
 }
 
 impl Default for PromptOptimizerConfig {
@@ -1078,9 +1091,24 @@ impl From<PromptOptimizerConfigToml> for PromptOptimizerConfig {
             secret_key: value.secret_key,
             capture_content: value.capture_content,
             redaction_enabled: value.redaction_enabled,
+            intercept_sensitive_data: value.intercept_sensitive_data,
             max_input_chars: value.max_input_chars,
             max_output_chars: value.max_output_chars,
             timeout_ms: value.timeout_ms,
+            local_evaluator: PromptOptimizerLocalEvaluatorConfig::from(value.local_evaluator),
+        }
+    }
+}
+
+impl From<PromptOptimizerLocalEvaluatorConfigToml> for PromptOptimizerLocalEvaluatorConfig {
+    fn from(value: PromptOptimizerLocalEvaluatorConfigToml) -> Self {
+        Self {
+            enabled: value.enabled,
+            base_url: value.base_url,
+            model: value.model,
+            timeout_ms: value.timeout_ms,
+            max_input_chars: value.max_input_chars,
+            max_output_chars: value.max_output_chars,
         }
     }
 }
@@ -2936,6 +2964,38 @@ fn resolve_prompt_optimizer_config(
             std::io::ErrorKind::InvalidInput,
             "prompt_optimizer.timeout_ms must be positive",
         ));
+    }
+    if config.local_evaluator.enabled {
+        if config.local_evaluator.base_url.trim().is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "prompt_optimizer.local_evaluator.base_url must not be empty when enabled",
+            ));
+        }
+        if config.local_evaluator.model.trim().is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "prompt_optimizer.local_evaluator.model must not be empty when enabled",
+            ));
+        }
+        if config.local_evaluator.timeout_ms == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "prompt_optimizer.local_evaluator.timeout_ms must be positive",
+            ));
+        }
+        if config.local_evaluator.max_input_chars == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "prompt_optimizer.local_evaluator.max_input_chars must be positive",
+            ));
+        }
+        if config.local_evaluator.max_output_chars == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "prompt_optimizer.local_evaluator.max_output_chars must be positive",
+            ));
+        }
     }
     Ok(config)
 }

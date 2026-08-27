@@ -49,7 +49,7 @@ fn capture_text_redacts_and_truncates() {
             /*redaction_enabled*/ true,
             /*max_chars*/ 18,
         ),
-        Some("[REDACTED] keep th…".to_string()),
+        Some("token=[REDACTED] k…".to_string()),
     );
 }
 
@@ -80,6 +80,31 @@ fn langfuse_payloads_contain_v4_trace_and_score_events() {
         trace_payload["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["traceId"],
         trace_id,
     );
-    assert_eq!(score_payload["batch"][0]["type"], "score-create");
-    assert_eq!(score_payload["batch"][0]["body"]["traceId"], trace_id);
+    assert_eq!(score_payload["traceId"], trace_id);
+    assert_eq!(score_payload["observationId"], langfuse_span_id(&snapshot));
+    assert_eq!(score_payload["name"], "prompt_quality");
+    assert_eq!(score_payload["dataType"], "NUMERIC");
+}
+
+#[test]
+fn langfuse_response_errors_message_reports_non_empty_errors() {
+    let value = json!({
+        "successes": [],
+        "errors": [{"id": "score-1", "message": "invalid score"}],
+    });
+
+    assert_eq!(
+        langfuse_response_errors_message(&value),
+        Some("{\"id\":\"score-1\",\"message\":\"invalid score\"}".to_string()),
+    );
+}
+
+#[test]
+fn langfuse_response_errors_message_ignores_empty_errors() {
+    let value = json!({
+        "id": "score-1",
+        "errors": [],
+    });
+
+    assert_eq!(langfuse_response_errors_message(&value), None);
 }

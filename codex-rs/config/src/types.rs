@@ -894,12 +894,17 @@ pub struct PromptOptimizerConfigToml {
     pub capture_content: bool,
     #[serde(default = "default_enabled")]
     pub redaction_enabled: bool,
+    /// Redact detected credentials before text is included in a model request.
+    #[serde(default)]
+    pub intercept_sensitive_data: bool,
     #[serde(default = "default_prompt_optimizer_max_input_chars")]
     pub max_input_chars: usize,
     #[serde(default = "default_prompt_optimizer_max_output_chars")]
     pub max_output_chars: usize,
     #[serde(default = "default_prompt_optimizer_timeout_ms")]
     pub timeout_ms: u64,
+    #[serde(default)]
+    pub local_evaluator: PromptOptimizerLocalEvaluatorConfigToml,
 }
 
 impl Default for PromptOptimizerConfigToml {
@@ -911,15 +916,51 @@ impl Default for PromptOptimizerConfigToml {
             secret_key: String::new(),
             capture_content: false,
             redaction_enabled: true,
+            intercept_sensitive_data: false,
             max_input_chars: default_prompt_optimizer_max_input_chars(),
             max_output_chars: default_prompt_optimizer_max_output_chars(),
             timeout_ms: default_prompt_optimizer_timeout_ms(),
+            local_evaluator: PromptOptimizerLocalEvaluatorConfigToml::default(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PromptOptimizerLocalEvaluatorConfigToml {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_prompt_optimizer_local_evaluator_base_url")]
+    pub base_url: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default = "default_prompt_optimizer_local_evaluator_timeout_ms")]
+    pub timeout_ms: u64,
+    #[serde(default = "default_prompt_optimizer_local_evaluator_max_input_chars")]
+    pub max_input_chars: usize,
+    #[serde(default = "default_prompt_optimizer_local_evaluator_max_output_chars")]
+    pub max_output_chars: usize,
+}
+
+impl Default for PromptOptimizerLocalEvaluatorConfigToml {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            base_url: default_prompt_optimizer_local_evaluator_base_url(),
+            model: String::new(),
+            timeout_ms: default_prompt_optimizer_local_evaluator_timeout_ms(),
+            max_input_chars: default_prompt_optimizer_local_evaluator_max_input_chars(),
+            max_output_chars: default_prompt_optimizer_local_evaluator_max_output_chars(),
         }
     }
 }
 
 fn default_prompt_optimizer_langfuse_host() -> String {
     "http://localhost:3000".to_string()
+}
+
+fn default_prompt_optimizer_local_evaluator_base_url() -> String {
+    "http://127.0.0.1:4000/v1".to_string()
 }
 
 const fn default_prompt_optimizer_max_input_chars() -> usize {
@@ -932,6 +973,18 @@ const fn default_prompt_optimizer_max_output_chars() -> usize {
 
 const fn default_prompt_optimizer_timeout_ms() -> u64 {
     2_000
+}
+
+const fn default_prompt_optimizer_local_evaluator_timeout_ms() -> u64 {
+    30_000
+}
+
+const fn default_prompt_optimizer_local_evaluator_max_input_chars() -> usize {
+    12_000
+}
+
+const fn default_prompt_optimizer_local_evaluator_max_output_chars() -> usize {
+    12_000
 }
 
 impl Default for PluginMcpServerConfig {

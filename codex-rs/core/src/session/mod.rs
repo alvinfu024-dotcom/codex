@@ -3003,6 +3003,13 @@ impl Session {
         items: &'a [ResponseItem],
     ) -> (Cow<'a, [ResponseItem]>, Vec<ImagePreparationMetadata>) {
         let mut items = items.to_vec();
+        if turn_context
+            .config
+            .prompt_optimizer
+            .intercept_sensitive_data
+        {
+            crate::sensitive_data::redact_response_items(&mut items);
+        }
         let image_preparation_mode = if unified_image_budget_enabled(
             &turn_context.config.features,
             &turn_context.model_info,

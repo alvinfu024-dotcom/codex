@@ -12703,6 +12703,20 @@ fn prompt_optimizer_config_defaults_to_disabled() -> std::io::Result<()> {
     assert_eq!(resolved, super::PromptOptimizerConfig::default());
     assert!(!resolved.enabled);
     assert!(!resolved.capture_content);
+    assert!(!resolved.intercept_sensitive_data);
+    Ok(())
+}
+
+#[test]
+fn prompt_optimizer_can_enable_sensitive_data_interception() -> std::io::Result<()> {
+    let cfg = codex_config::types::PromptOptimizerConfigToml {
+        intercept_sensitive_data: true,
+        ..Default::default()
+    };
+
+    let resolved = super::resolve_prompt_optimizer_config(Some(cfg))?;
+
+    assert!(resolved.intercept_sensitive_data);
     Ok(())
 }
 
@@ -12719,6 +12733,29 @@ fn prompt_optimizer_enabled_requires_credentials() {
     assert!(
         err.to_string()
             .contains("prompt_optimizer.public_key must not be empty"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn prompt_optimizer_local_evaluator_requires_model_when_enabled() {
+    let cfg = codex_config::types::PromptOptimizerConfigToml {
+        enabled: true,
+        public_key: "pk-test".to_string(),
+        secret_key: "sk-test".to_string(),
+        local_evaluator: codex_config::types::PromptOptimizerLocalEvaluatorConfigToml {
+            enabled: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let err = super::resolve_prompt_optimizer_config(Some(cfg))
+        .expect_err("enabled local evaluator must require a model");
+
+    assert!(
+        err.to_string()
+            .contains("prompt_optimizer.local_evaluator.model must not be empty"),
         "unexpected error: {err}"
     );
 }

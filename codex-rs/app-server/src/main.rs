@@ -3,6 +3,7 @@ use codex_app_server::AppServerCodeModeHostArgs;
 use codex_app_server::AppServerRuntimeOptions;
 use codex_app_server::AppServerTransport;
 use codex_app_server::AppServerWebsocketAuthArgs;
+#[cfg(debug_assertions)]
 use codex_app_server::PluginStartupTasks;
 use codex_app_server::run_main_with_transport_options;
 use codex_arg0::Arg0DispatchPaths;
@@ -10,11 +11,14 @@ use codex_arg0::arg0_dispatch_or_else;
 use codex_config::LoaderOverrides;
 use codex_protocol::protocol::SessionSource;
 use codex_utils_cli::CliConfigOverrides;
+#[cfg(debug_assertions)]
 use std::path::PathBuf;
 
 // Debug-only test hook: lets integration tests point the server at a temporary
 // managed config file without writing to /etc.
+#[cfg(debug_assertions)]
 const MANAGED_CONFIG_PATH_ENV_VAR: &str = "CODEX_APP_SERVER_MANAGED_CONFIG_PATH";
+#[cfg(debug_assertions)]
 const DISABLE_MANAGED_CONFIG_ENV_VAR: &str = "CODEX_APP_SERVER_DISABLE_MANAGED_CONFIG";
 
 #[derive(Debug, Parser)]
@@ -76,13 +80,18 @@ fn main() -> anyhow::Result<()> {
             disable_plugin_startup_tasks_for_tests,
             remote_control,
         } = AppServerArgs::parse();
-        let loader_overrides = if disable_managed_config_from_debug_env() {
-            LoaderOverrides::without_managed_config_for_tests()
-        } else {
-            managed_config_path_from_debug_env()
-                .map(LoaderOverrides::with_managed_config_path_for_tests)
-                .unwrap_or_default()
+        #[cfg(debug_assertions)]
+        let loader_overrides = {
+            if disable_managed_config_from_debug_env() {
+                LoaderOverrides::without_managed_config_for_tests()
+            } else {
+                managed_config_path_from_debug_env()
+                    .map(LoaderOverrides::with_managed_config_path_for_tests)
+                    .unwrap_or_default()
+            }
         };
+        #[cfg(not(debug_assertions))]
+        let loader_overrides = LoaderOverrides::default();
         let transport = listen;
         let auth = auth.try_into_settings()?;
         let mut runtime_options = AppServerRuntimeOptions {
@@ -116,27 +125,23 @@ fn main() -> anyhow::Result<()> {
     })
 }
 
+#[cfg(debug_assertions)]
 fn disable_managed_config_from_debug_env() -> bool {
-    #[cfg(debug_assertions)]
-    {
-        if let Ok(value) = std::env::var(DISABLE_MANAGED_CONFIG_ENV_VAR) {
-            return matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES");
-        }
+    if let Ok(value) = std::env::var(DISABLE_MANAGED_CONFIG_ENV_VAR) {
+        return matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES");
     }
 
     false
 }
 
+#[cfg(debug_assertions)]
 fn managed_config_path_from_debug_env() -> Option<PathBuf> {
-    #[cfg(debug_assertions)]
-    {
-        if let Ok(value) = std::env::var(MANAGED_CONFIG_PATH_ENV_VAR) {
-            return if value.is_empty() {
-                None
-            } else {
-                Some(PathBuf::from(value))
-            };
-        }
+    if let Ok(value) = std::env::var(MANAGED_CONFIG_PATH_ENV_VAR) {
+        return if value.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(value))
+        };
     }
 
     None

@@ -1376,6 +1376,13 @@ async fn run_sampling_request(
                 .for_prompt(&step_context.model_info.input_modalities)
         };
         let mut prompt_input = prompt_input;
+        if turn_context
+            .config
+            .prompt_optimizer
+            .intercept_sensitive_data
+        {
+            crate::sensitive_data::redact_response_items(&mut prompt_input);
+        }
         if let Some(executed_tool_calls) = sess.services.executed_tool_calls.as_ref()
             && executed_tool_calls
                 .attach_pending_to_prompt(&mut prompt_input, &mut executed_tool_calls_by_output)
@@ -1923,6 +1930,15 @@ async fn emit_streamed_assistant_text_delta(
     item_id: &str,
     parsed: ParsedAssistantTextDelta,
 ) {
+    // A secret may span arbitrary stream chunks, so secure mode buffers assistant text until the
+    // completed response item can be redacted as a whole.
+    if turn_context
+        .config
+        .prompt_optimizer
+        .intercept_sensitive_data
+    {
+        return;
+    }
     if parsed.is_empty() {
         return;
     }
@@ -2296,6 +2312,13 @@ async fn try_run_sampling_request(
             ResponseEvent::Created => {}
             ResponseEvent::OutputItemDone(mut item) => {
                 assign_missing_streamed_response_item_id(&mut item, active_item.as_ref());
+                if turn_context
+                    .config
+                    .prompt_optimizer
+                    .intercept_sensitive_data
+                {
+                    crate::sensitive_data::redact_response_items(std::slice::from_mut(&mut item));
+                }
                 if analytics_tool_call_ids.len() < MAX_ANALYTICS_TOOL_CALL_IDS_PER_RESPONSE {
                     let call_id = match &item {
                         ResponseItem::FunctionCall { call_id, .. }

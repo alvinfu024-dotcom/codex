@@ -107,6 +107,7 @@ mod plugins;
 mod prompt_cache_key;
 mod prompt_caching;
 mod prompt_debug_tests;
+mod prompt_optimizer;
 mod quota_exceeded;
 mod realtime_conversation;
 mod realtime_initial_items;
