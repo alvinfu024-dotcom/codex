@@ -1,3 +1,4 @@
+use super::card::format_local_analysis;
 use super::new_status_output;
 use super::new_status_output_with_rate_limits;
 use super::new_status_output_with_rate_limits_handle;
@@ -58,6 +59,64 @@ use ratatui::prelude::*;
 use std::sync::Arc;
 use tempfile::TempDir;
 use unicode_width::UnicodeWidthStr;
+
+#[tokio::test]
+async fn local_analysis_status_reflects_effective_configuration() {
+    let temp_home = TempDir::new().expect("temp home");
+    let mut config = test_config(&temp_home).await;
+
+    assert_eq!(format_local_analysis(&config), "off");
+
+    config.prompt_optimizer.local_evaluator.enabled = true;
+    config.prompt_optimizer.local_evaluator.model = "local-reviewer".to_string();
+    assert_eq!(
+        format_local_analysis(&config),
+        "off",
+        "local analysis cannot run while prompt observation is disabled"
+    );
+
+    config.prompt_optimizer.enabled = true;
+    assert_eq!(format_local_analysis(&config), "on (local-reviewer)");
+
+    config.prompt_optimizer.local_evaluator.model = "  ".to_string();
+    assert_eq!(
+        format_local_analysis(&config),
+        "on",
+        "an incomplete model name must not render empty parentheses"
+    );
+}
+
+#[tokio::test]
+async fn status_card_shows_enabled_local_analysis_model() {
+    let temp_home = TempDir::new().expect("temp home");
+    let mut config = test_config(&temp_home).await;
+    config.prompt_optimizer.enabled = true;
+    config.prompt_optimizer.local_evaluator.enabled = true;
+    config.prompt_optimizer.local_evaluator.model = "local-reviewer".to_string();
+    let model_slug = get_model_offline_for_tests(config.model.as_deref());
+    let composite = new_status_output(
+        &config,
+        /*account_display*/ None,
+        /*token_info*/ None,
+        &TokenUsage::default(),
+        &None,
+        /*thread_name*/ None,
+        /*forked_from*/ None,
+        /*rate_limits*/ None,
+        /*plan_type*/ None,
+        Local::now(),
+        &model_slug,
+        /*collaboration_mode*/ None,
+        /*reasoning_effort_override*/ None,
+    );
+
+    let rendered = render_lines(&composite.display_lines(/*width*/ 100));
+    let local_analysis_line = rendered
+        .iter()
+        .find(|line| line.contains("Local analysis:"))
+        .expect("local analysis status line");
+    assert!(local_analysis_line.contains("on (local-reviewer)"));
+}
 
 #[test]
 fn stale_monthly_limit_marks_fresh_rolling_snapshot_stale() {

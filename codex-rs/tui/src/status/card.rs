@@ -119,6 +119,7 @@ impl StatusHistoryHandle {
 struct StatusHistoryCell {
     model_name: String,
     model_details: Vec<String>,
+    local_analysis: String,
     directory: PathBuf,
     permissions: String,
     agents_summary: Arc<RwLock<String>>,
@@ -314,6 +315,7 @@ impl StatusHistoryCell {
             ));
         }
         let (model_name, model_details) = compose_model_display(model_name, &config_entries);
+        let local_analysis = format_local_analysis(config);
         let approval = config_entries
             .iter()
             .find(|(k, _)| *k == "approval")
@@ -370,6 +372,7 @@ impl StatusHistoryCell {
             Self {
                 model_name,
                 model_details,
+                local_analysis,
                 directory: config.cwd.to_path_buf(),
                 permissions,
                 collaboration_mode: collaboration_mode.map(ToString::to_string),
@@ -749,10 +752,16 @@ impl HistoryCell for StatusHistoryCell {
             }
         });
 
-        let mut labels: Vec<String> = vec!["Model", "Directory", "Permissions", "Agents.md"]
-            .into_iter()
-            .map(str::to_string)
-            .collect();
+        let mut labels: Vec<String> = vec![
+            "Model",
+            "Local analysis",
+            "Directory",
+            "Permissions",
+            "Agents.md",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
         let mut seen: BTreeSet<String> = labels.iter().cloned().collect();
         let thread_name = self.thread_name.as_deref().filter(|name| !name.is_empty());
         #[expect(clippy::expect_used)]
@@ -842,6 +851,10 @@ impl HistoryCell for StatusHistoryCell {
         let directory_value = format_directory_display(&self.directory, Some(value_width));
 
         lines.push(formatter.line("Model", model_spans));
+        lines.push(formatter.line(
+            "Local analysis",
+            vec![Span::from(self.local_analysis.clone())],
+        ));
         if let Some(model_provider) = self.model_provider.as_ref() {
             lines.push(formatter.line("Model provider", vec![Span::from(model_provider.clone())]));
         }
@@ -929,6 +942,20 @@ impl HistoryCell for StatusHistoryCell {
         width: u16,
     ) -> Vec<crate::terminal_hyperlinks::HyperlinkLine> {
         self.display_hyperlink_lines(width)
+    }
+}
+
+pub(super) fn format_local_analysis(config: &Config) -> String {
+    let optimizer = &config.prompt_optimizer;
+    if !optimizer.enabled || !optimizer.local_evaluator.enabled {
+        return "off".to_string();
+    }
+
+    let model = optimizer.local_evaluator.model.trim();
+    if model.is_empty() {
+        "on".to_string()
+    } else {
+        format!("on ({model})")
     }
 }
 

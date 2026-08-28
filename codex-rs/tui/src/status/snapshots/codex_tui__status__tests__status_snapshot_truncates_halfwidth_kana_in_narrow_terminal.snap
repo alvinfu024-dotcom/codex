@@ -1,11 +1,12 @@
 ---
 source: tui/src/status/tests.rs
+assertion_line: 1621
 expression: sanitized
 ---
 /status
 
 ╭────────────────────────────────────────╮
-│  >_ OpenAI Codex (v0.0.0)              │
+│  >_ OpenAI Codex (v0.149.1)            │
 │                                        │
 │ Visit                                  │
 │ https://chatgpt.com/codex/settings/usa │
@@ -13,6 +14,7 @@ expression: sanitized
 │ information on rate limits and credits │
 │                                        │
 │  Model:                ｶﾞﾊﾟｶﾞﾊﾟｶﾞﾊﾟｶﾞ  │
+│  Local analysis:       off             │
 │  Directory: [[workspace]]              │
 │  Permissions:          Custom (workspa │
 │  Agents.md:            <none>          │
