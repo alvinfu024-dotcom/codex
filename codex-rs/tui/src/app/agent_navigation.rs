@@ -143,6 +143,13 @@ impl AgentNavigationState {
             .get(&thread_id)
             .map(|entry| (entry.agent_path.clone(), entry.is_running))
             .unwrap_or((None, false));
+        let status = if self.stopped_threads.contains(&thread_id)
+            && status == AgentPickerThreadStatus::Running
+        {
+            AgentPickerThreadStatus::Idle
+        } else {
+            status
+        };
         self.threads.insert(
             thread_id,
             AgentPickerThreadEntry {
@@ -469,6 +476,72 @@ mod tests {
             state.ordered_thread_ids(),
             vec![main_thread_id, first_agent_id, second_agent_id]
         );
+    }
+
+    #[test]
+    fn upsert_with_status_marks_active_thread_running() {
+        let mut state = AgentNavigationState::default();
+        let thread_id = ThreadId::new();
+
+        state.upsert_with_status(
+            thread_id,
+            /*agent_nickname*/ None,
+            /*agent_role*/ None,
+            AgentPickerThreadStatus::Running,
+        );
+
+        assert!(state.get(&thread_id).is_some_and(|entry| {
+            entry.is_running && entry.status == AgentPickerThreadStatus::Running
+        }));
+    }
+
+    #[test]
+    fn stale_running_status_does_not_revive_stopped_thread() {
+        let mut state = AgentNavigationState::default();
+        let thread_id = ThreadId::new();
+        state.upsert_with_status(
+            thread_id,
+            /*agent_nickname*/ None,
+            /*agent_role*/ None,
+            AgentPickerThreadStatus::Running,
+        );
+        state.mark_stopped(thread_id);
+
+        state.upsert_with_status(
+            thread_id,
+            Some("worker".to_string()),
+            /*agent_role*/ None,
+            AgentPickerThreadStatus::Running,
+        );
+
+        assert!(state.get(&thread_id).is_some_and(|entry| {
+            !entry.is_running && entry.status == AgentPickerThreadStatus::Idle
+        }));
+    }
+
+    #[test]
+    fn closed_status_overrides_running_thread() {
+        let mut state = AgentNavigationState::default();
+        let thread_id = ThreadId::new();
+        state.upsert_with_status(
+            thread_id,
+            /*agent_nickname*/ None,
+            /*agent_role*/ None,
+            AgentPickerThreadStatus::Running,
+        );
+
+        state.upsert_with_status(
+            thread_id,
+            /*agent_nickname*/ None,
+            /*agent_role*/ None,
+            AgentPickerThreadStatus::Closed,
+        );
+
+        assert!(state.get(&thread_id).is_some_and(|entry| {
+            !entry.is_running
+                && entry.is_closed
+                && entry.status == AgentPickerThreadStatus::Closed
+        }));
     }
 
     #[test]
