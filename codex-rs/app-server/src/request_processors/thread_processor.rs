@@ -1733,6 +1733,7 @@ impl ThreadRequestProcessor {
                 thread_id,
                 StoreThreadMetadataPatch {
                     name: Some(Some(name.clone())),
+                    name_source: Some(codex_thread_store::ThreadNameSource::Manual),
                     ..Default::default()
                 },
                 /*include_archived*/ false,

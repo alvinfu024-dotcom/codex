@@ -623,6 +623,41 @@ pub struct StoredThread {
 /// Optional field patch where omission leaves a value unchanged and `Some(None)` clears it.
 pub type ClearableField<T> = Option<Option<T>>;
 
+/// Durable ownership of the current thread name.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadNameSource {
+    /// Existing or explicitly user-provided names are protected from automatic replacement.
+    #[default]
+    Manual,
+    /// Temporary title derived from the first user input.
+    InitialAuto,
+    /// Title proposed by the current conversation model.
+    ModelAuto,
+}
+
+impl ThreadNameSource {
+    pub fn allows_automatic_update(self) -> bool {
+        matches!(self, Self::InitialAuto | Self::ModelAuto)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::InitialAuto => "initial_auto",
+            Self::ModelAuto => "model_auto",
+        }
+    }
+
+    pub fn from_persisted(value: &str) -> Self {
+        match value {
+            "initial_auto" => Self::InitialAuto,
+            "model_auto" => Self::ModelAuto,
+            _ => Self::Manual,
+        }
+    }
+}
+
 /// Patch for thread Git metadata.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitInfoPatch {
@@ -681,6 +716,9 @@ pub struct ThreadMetadataPatch {
         with = "optional_option"
     )]
     pub name: ClearableField<String>,
+    /// Ownership recorded whenever `name` is changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_source: Option<ThreadNameSource>,
     /// Known local rollout path for stores that expose one.
     pub rollout_path: Option<PathBuf>,
     /// Best available preview text for discovery/listing.
@@ -769,6 +807,9 @@ impl ThreadMetadataPatch {
         if next.name.is_some() {
             self.name = next.name;
         }
+        if next.name_source.is_some() {
+            self.name_source = next.name_source;
+        }
         if next.rollout_path.is_some() {
             self.rollout_path = next.rollout_path;
         }
@@ -844,6 +885,7 @@ impl ThreadMetadataPatch {
 
     pub fn is_empty(&self) -> bool {
         self.name.is_none()
+            && self.name_source.is_none()
             && self.rollout_path.is_none()
             && self.preview.is_none()
             && self.title.is_none()
@@ -999,6 +1041,34 @@ mod tests {
             serde_json::from_value(json!({})).expect("deserialize legacy patch");
 
         assert!(decoded.is_empty());
+    }
+
+    #[test]
+    fn thread_name_source_protects_manual_and_unknown_names() {
+        assert!(!ThreadNameSource::Manual.allows_automatic_update());
+        assert!(ThreadNameSource::InitialAuto.allows_automatic_update());
+        assert!(ThreadNameSource::ModelAuto.allows_automatic_update());
+        assert_eq!(
+            ThreadNameSource::from_persisted("future_source"),
+            ThreadNameSource::Manual
+        );
+    }
+
+    #[test]
+    fn thread_metadata_patch_merge_replaces_name_source_when_present() {
+        let mut current = ThreadMetadataPatch {
+            name_source: Some(ThreadNameSource::InitialAuto),
+            ..Default::default()
+        };
+
+        current.merge(ThreadMetadataPatch::default());
+        assert_eq!(current.name_source, Some(ThreadNameSource::InitialAuto));
+
+        current.merge(ThreadMetadataPatch {
+            name_source: Some(ThreadNameSource::ModelAuto),
+            ..Default::default()
+        });
+        assert_eq!(current.name_source, Some(ThreadNameSource::ModelAuto));
     }
 
     #[test]

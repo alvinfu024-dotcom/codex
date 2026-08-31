@@ -650,6 +650,9 @@ impl TurnRequestProcessor {
                                 thread_id,
                                 StoreThreadMetadataPatch {
                                     name: Some(Some(title.clone())),
+                                    name_source: Some(
+                                        codex_thread_store::ThreadNameSource::InitialAuto,
+                                    ),
                                     ..Default::default()
                                 },
                                 /*include_archived*/ false,

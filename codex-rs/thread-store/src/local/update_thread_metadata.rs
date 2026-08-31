@@ -518,6 +518,14 @@ async fn apply_metadata_update(
                     });
                 }
             }
+            if let Some(name_source) = patch.name_source {
+                state_db
+                    .set_thread_name_source(thread_id, name_source.as_str())
+                    .await
+                    .map_err(|err| ThreadStoreError::Internal {
+                        message: format!("failed to set thread name source: {err}"),
+                    })?;
+            }
             if existing.is_some()
                 && let Some(recency_at) = advance_recency_at
             {
@@ -655,7 +663,9 @@ fn sqlite_write_failure_should_block(patch: &ThreadMetadataPatch) -> bool {
     // look broken. Explicit git-only updates still require SQLite because partial git patches need
     // the existing SQLite value to preserve unspecified fields. Project updates always require
     // SQLite because assignment only exists in the state database.
-    patch.project_id.is_some() || (patch.git_info.is_some() && !has_observed_metadata_facts(patch))
+    patch.name_source.is_some()
+        || patch.project_id.is_some()
+        || (patch.git_info.is_some() && !has_observed_metadata_facts(patch))
 }
 
 fn sqlite_write_error_is_best_effort(err: &ThreadStoreError) -> bool {

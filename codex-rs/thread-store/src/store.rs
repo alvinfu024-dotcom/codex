@@ -376,6 +376,14 @@ pub trait ThreadStore: Any + Send + Sync {
         params: UpdateThreadMetadataParams,
     ) -> ThreadStoreFuture<'_, Option<StoredThread>>;
 
+    /// Returns who owns the current name. Missing persistence defaults to manual for safety.
+    fn thread_name_source(
+        &self,
+        _thread_id: ThreadId,
+    ) -> ThreadStoreFuture<'_, crate::ThreadNameSource> {
+        Box::pin(async { Ok(crate::ThreadNameSource::Manual) })
+    }
+
     /// Moves a thread to, within, or out of a server-ordered section.
     fn move_thread_to_section(
         &self,

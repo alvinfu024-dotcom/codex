@@ -91,6 +91,7 @@ pub use types::StoredTurnError;
 pub use types::StoredTurnItemsView;
 pub use types::StoredTurnStatus;
 pub use types::ThreadMetadataPatch;
+pub use types::ThreadNameSource;
 pub use types::ThreadOccurrenceSearchPage;
 pub use types::ThreadPage;
 pub use types::ThreadPersistenceMetadata;

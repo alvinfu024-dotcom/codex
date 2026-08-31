@@ -620,6 +620,27 @@ impl ThreadStore for LocalThreadStore {
         })
     }
 
+    fn thread_name_source(
+        &self,
+        thread_id: ThreadId,
+    ) -> ThreadStoreFuture<'_, crate::ThreadNameSource> {
+        Box::pin(async move {
+            let Some(state_db) = self.state_db().await else {
+                return Ok(crate::ThreadNameSource::Manual);
+            };
+            let source = state_db
+                .get_thread_name_source(thread_id)
+                .await
+                .map_err(|err| ThreadStoreError::Internal {
+                    message: format!("failed to read thread name source: {err}"),
+                })?;
+            Ok(source
+                .as_deref()
+                .map(crate::ThreadNameSource::from_persisted)
+                .unwrap_or_default())
+        })
+    }
+
     fn move_thread_to_section(
         &self,
         params: MoveThreadToSectionParams,

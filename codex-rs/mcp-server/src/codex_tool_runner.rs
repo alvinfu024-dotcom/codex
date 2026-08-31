@@ -185,13 +185,15 @@ async fn run_codex_tool_session_inner(
     loop {
         match thread.next_event().await {
             Ok(event) => {
-                outgoing.send_event_as_notification(
-                    &event,
-                    Some(OutgoingNotificationMeta {
-                        request_id: Some(request_id.clone()),
-                        thread_id: Some(thread_id),
-                    }),
-                );
+                if should_forward_event(&event.msg) {
+                    outgoing.send_event_as_notification(
+                        &event,
+                        Some(OutgoingNotificationMeta {
+                            request_id: Some(request_id.clone()),
+                            thread_id: Some(thread_id),
+                        }),
+                    );
+                }
 
                 match event.msg {
                     EventMsg::ExecApprovalRequest(ev) => {
@@ -303,6 +305,9 @@ async fn run_codex_tool_session_inner(
                     EventMsg::ThreadGoalUpdated(_) | EventMsg::ThreadQueueChanged(_) => {
                         // Ignore thread-scoped metadata updates in MCP tool runner.
                     }
+                    EventMsg::ThreadTitleProposed(_) => {
+                        // Internal app-server control event; never expose it through MCP.
+                    }
                     EventMsg::McpStartupUpdate(_) | EventMsg::McpStartupComplete(_) => {
                         // Ignored in MCP tool runner.
                     }
@@ -396,9 +401,14 @@ async fn run_codex_tool_session_inner(
     }
 }
 
+fn should_forward_event(event: &EventMsg) -> bool {
+    !matches!(event, EventMsg::ThreadTitleProposed(_))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use codex_protocol::protocol::ThreadTitleProposedEvent;
     use pretty_assertions::assert_eq;
 
     #[test]
@@ -416,5 +426,15 @@ mod tests {
                 "content": "done",
             }))
         );
+    }
+
+    #[test]
+    fn internal_thread_title_event_is_not_forwarded_to_mcp_clients() {
+        assert!(!should_forward_event(&EventMsg::ThreadTitleProposed(
+            ThreadTitleProposedEvent {
+                title: "hidden title".to_string(),
+            }
+        )));
+        assert!(should_forward_event(&EventMsg::ShutdownComplete));
     }
 }

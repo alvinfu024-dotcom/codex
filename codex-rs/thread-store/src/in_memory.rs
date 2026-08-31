@@ -509,6 +509,7 @@ struct InMemoryThreadStoreState {
     section_positions: HashMap<ThreadId, i64>,
     section_entered_at: HashMap<ThreadId, DateTime<Utc>>,
     names: HashMap<ThreadId, Option<String>>,
+    name_sources: HashMap<ThreadId, crate::ThreadNameSource>,
     rollout_paths: HashMap<PathBuf, ThreadId>,
 }
 
@@ -722,6 +723,9 @@ impl InMemoryThreadStore {
         }
         if let Some(name) = params.patch.name.clone() {
             state.names.insert(params.thread_id, name);
+        }
+        if let Some(name_source) = params.patch.name_source {
+            state.name_sources.insert(params.thread_id, name_source);
         }
         state
             .metadata_updates
@@ -979,6 +983,22 @@ impl ThreadStore for InMemoryThreadStore {
         Box::pin(async move {
             let updated = InMemoryThreadStore::update_thread_metadata(self, params).await?;
             Ok((!self.omit_metadata_update_result.load(Ordering::Relaxed)).then_some(updated))
+        })
+    }
+
+    fn thread_name_source(
+        &self,
+        thread_id: ThreadId,
+    ) -> ThreadStoreFuture<'_, crate::ThreadNameSource> {
+        Box::pin(async move {
+            Ok(self
+                .state
+                .lock()
+                .await
+                .name_sources
+                .get(&thread_id)
+                .copied()
+                .unwrap_or_default())
         })
     }
 

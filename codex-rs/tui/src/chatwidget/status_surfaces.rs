@@ -37,6 +37,9 @@ pub(super) const TERMINAL_TITLE_SPINNER_INTERVAL: Duration = Duration::from_mill
 /// Time between action-required blink phases in the terminal title.
 const TERMINAL_TITLE_ACTION_REQUIRED_INTERVAL: Duration = Duration::from_secs(1);
 
+/// 完成后的相对时间按分钟刷新，避免空闲会话产生高频重绘。
+const COMPLETED_AGO_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
+
 /// Prefix shown in the terminal title when the agent is blocked on user input.
 const TERMINAL_TITLE_ACTION_REQUIRED_PREFIX: &str = "[ ! ] Action Required";
 const TERMINAL_TITLE_ACTION_REQUIRED_PREFIX_HIDDEN: &str = "[ . ] Action Required";
@@ -211,11 +214,23 @@ impl ChatWidget {
         for item in &selections.status_line_items {
             segments.extend(self.status_line_values_for_item(*item));
         }
+        // 完成耗时是任务结果，不应依赖用户显式配置 `run-state` 才可见。
+        if self.turn_lifecycle.last_completed_duration.is_some()
+            && !selections
+                .status_line_items
+                .contains(&StatusLineItem::Status)
+        {
+            segments.extend(self.status_line_values_for_item(StatusLineItem::Status));
+        }
 
         self.set_status_line(status_dashboard_from_segments(
             segments,
             self.config.tui_status_line_use_colors,
         ));
+        if self.turn_lifecycle.last_completed_at.is_some() {
+            self.frame_requester
+                .schedule_frame_in(COMPLETED_AGO_REFRESH_INTERVAL);
+        }
         let hyperlink_url = selections
             .status_line_items
             .contains(&StatusLineItem::PullRequestNumber)
@@ -330,16 +345,22 @@ impl ChatWidget {
             return Some(self.action_required_terminal_title_text(selections, now));
         }
 
-        let mut previous = None;
-        let title = selections
+        let completed_status = (!self.bottom_pane.is_task_running()
+            && self.turn_lifecycle.last_completed_at.is_some())
+        .then(|| self.run_state_status_text());
+        let completed_status_present = completed_status.is_some();
+        let mut previous = completed_status.as_ref().map(|_| TerminalTitleItem::Status);
+        let mut title = completed_status.unwrap_or_default();
+        title = selections
             .terminal_title_items
             .iter()
             .copied()
+            .filter(|item| !(completed_status_present && *item == TerminalTitleItem::Status))
             .filter_map(|item| {
                 self.terminal_title_value_for_item(item, now)
                     .map(|value| (item, value))
             })
-            .fold(String::new(), |mut title, (item, value)| {
+            .fold(title, |mut title, (item, value)| {
                 title.push_str(item.separator_from_previous(previous));
                 title.push_str(&value);
                 previous = Some(item);
@@ -980,6 +1001,20 @@ impl ChatWidget {
     pub(super) fn run_state_status_text(&self) -> String {
         if self.mcp_startup_status.is_some() {
             return "Starting".to_string();
+        }
+
+        if !self.bottom_pane.is_task_running()
+            && let (Some(duration), Some(completed_at)) = (
+                self.turn_lifecycle.last_completed_duration,
+                self.turn_lifecycle.last_completed_at,
+            )
+        {
+            let completed_ago = Instant::now().saturating_duration_since(completed_at);
+            return format!(
+                "Completed in {} · {} ago",
+                crate::status_indicator_widget::fmt_elapsed_compact(duration.as_secs()),
+                crate::status_indicator_widget::fmt_elapsed_compact(completed_ago.as_secs())
+            );
         }
 
         match self.status_state.terminal_title_status_kind {

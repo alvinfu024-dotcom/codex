@@ -1347,6 +1347,10 @@ pub enum EventMsg {
     /// Agent text output message
     AgentMessage(AgentMessageEvent),
 
+    /// Model-proposed title for the active turn. Clients must not persist it until the turn
+    /// completes successfully.
+    ThreadTitleProposed(ThreadTitleProposedEvent),
+
     /// User/system input message (what was sent to the model)
     UserMessage(UserMessageEvent),
 
@@ -2038,6 +2042,11 @@ pub struct TurnStartedEvent {
     pub model_context_window: Option<i64>,
     #[serde(default)]
     pub collaboration_mode_kind: ModeKind,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema)]
+pub struct ThreadTitleProposedEvent {
+    pub title: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, TS)]

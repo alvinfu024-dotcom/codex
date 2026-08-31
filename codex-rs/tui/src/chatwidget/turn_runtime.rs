@@ -108,6 +108,15 @@ impl ChatWidget {
         duration_ms: Option<i64>,
         from_replay: bool,
     ) {
+        // 优先采用服务端完成事件的毫秒耗时；无有效值时再读取本地运行指示器。
+        let completed_duration = duration_ms
+            .and_then(|duration_ms| u64::try_from(duration_ms).ok())
+            .map(Duration::from_millis)
+            .or_else(|| {
+                self.bottom_pane
+                    .status_widget()
+                    .map(|status| Duration::from_secs(status.elapsed_seconds()))
+            });
         self.input_queue.submit_pending_steers_after_interrupt = false;
         let sanitized_last_agent_message = last_agent_message.as_deref().map(|message| {
             parse_assistant_markdown(message, self.config.cwd.as_path()).visible_markdown
@@ -181,7 +190,8 @@ impl ChatWidget {
         self.input_queue.user_turn_pending_start = false;
         self.clear_active_hook_cell();
         self.clear_guardian_review_status();
-        self.turn_lifecycle.finish();
+        self.turn_lifecycle
+            .complete(completed_duration, Instant::now());
         self.clear_safety_buffering();
         self.update_task_running_state();
         self.running_commands.clear();

@@ -740,6 +740,33 @@ ON CONFLICT(id) DO NOTHING
         Ok(result.rows_affected() > 0)
     }
 
+    pub async fn set_thread_name_source(
+        &self,
+        thread_id: ThreadId,
+        source: &str,
+    ) -> anyhow::Result<()> {
+        sqlx::query(
+            "INSERT INTO thread_name_sources (thread_id, source) VALUES (?, ?) \
+             ON CONFLICT(thread_id) DO UPDATE SET source = excluded.source",
+        )
+        .bind(thread_id.to_string())
+        .bind(source)
+        .execute(self.pool.as_ref())
+        .await?;
+        Ok(())
+    }
+
+    pub async fn get_thread_name_source(
+        &self,
+        thread_id: ThreadId,
+    ) -> anyhow::Result<Option<String>> {
+        sqlx::query_scalar("SELECT source FROM thread_name_sources WHERE thread_id = ?")
+            .bind(thread_id.to_string())
+            .fetch_optional(self.pool.as_ref())
+            .await
+            .map_err(Into::into)
+    }
+
     pub async fn touch_thread_updated_at(
         &self,
         thread_id: ThreadId,
@@ -1552,6 +1579,63 @@ mod tests {
     use std::path::PathBuf;
 
     const CUSTOM_THREAD_SECTION_ID: &str = "01984de2-8f74-7c91-a3b2-5c5e937cf317";
+
+    #[tokio::test]
+    async fn thread_name_source_round_trips_and_replaces_previous_value() {
+        let codex_home = unique_temp_dir();
+        let runtime = StateRuntime::init(
+            crate::SqliteConfig::new_for_testing(codex_home.as_path().abs()),
+            "test-provider".to_string(),
+        )
+        .await
+        .expect("state db should initialize");
+        let thread_id =
+            ThreadId::from_string("00000000-0000-0000-0000-000000000122").expect("valid thread id");
+
+        assert_eq!(
+            runtime
+                .get_thread_name_source(thread_id)
+                .await
+                .expect("missing source lookup should succeed"),
+            None
+        );
+
+        runtime
+            .set_thread_name_source(thread_id, "initial_auto")
+            .await
+            .expect("initial source write should succeed");
+        runtime
+            .set_thread_name_source(thread_id, "model_auto")
+            .await
+            .expect("replacement source write should succeed");
+
+        assert_eq!(
+            runtime
+                .get_thread_name_source(thread_id)
+                .await
+                .expect("source lookup should succeed")
+                .as_deref(),
+            Some("model_auto")
+        );
+    }
+
+    #[tokio::test]
+    async fn thread_name_source_rejects_unknown_value() {
+        let codex_home = unique_temp_dir();
+        let runtime = StateRuntime::init(
+            crate::SqliteConfig::new_for_testing(codex_home.as_path().abs()),
+            "test-provider".to_string(),
+        )
+        .await
+        .expect("state db should initialize");
+
+        let error = runtime
+            .set_thread_name_source(ThreadId::default(), "unknown")
+            .await
+            .expect_err("database constraint should reject unknown source");
+        assert!(error.to_string().contains("CHECK constraint failed"));
+    }
+
     #[tokio::test]
     async fn upsert_thread_keeps_creation_memory_mode_for_existing_rows() {
         let codex_home = unique_temp_dir();

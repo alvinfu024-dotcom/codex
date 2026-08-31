@@ -1239,6 +1239,9 @@ impl ChatWidget {
         }
         self.refresh_plan_mode_nudge();
         self.refresh_goal_status_indicator_for_time_tick();
+        if self.turn_lifecycle.last_completed_at.is_some() {
+            self.refresh_status_surfaces();
+        }
         if self.terminal_title_shows_action_required() != self.last_terminal_title_requires_action {
             self.refresh_terminal_title();
         }

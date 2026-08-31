@@ -3136,6 +3136,127 @@ async fn status_line_estimated_thread_cost_avoids_unsupported_plan_requests() {
 }
 
 #[tokio::test]
+async fn completed_turn_status_line_shows_duration_and_completed_age() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.config.tui_status_line = Some(vec!["run-state".to_string()]);
+    chat.on_task_started();
+    chat.on_task_complete(
+        /*last_agent_message*/ None,
+        /*duration_ms*/ Some(65_432),
+        /*from_replay*/ false,
+    );
+    chat.turn_lifecycle.last_completed_at = Some(Instant::now() - Duration::from_secs(125));
+    chat.refresh_status_line();
+
+    assert_eq!(
+        status_line_text(&chat),
+        Some("Completed in 1m 05s · 2m 05s ago".to_string())
+    );
+}
+
+#[tokio::test]
+async fn completed_turn_status_line_adds_times_without_run_state_configuration() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.show_welcome_banner = false;
+    chat.config.tui_status_line = Some(vec!["model-with-reasoning".to_string()]);
+    chat.on_task_started();
+    chat.on_task_complete(
+        /*last_agent_message*/ None,
+        /*duration_ms*/ Some(2_000),
+        /*from_replay*/ false,
+    );
+
+    let status = status_line_text(&chat).expect("enabled status line");
+    assert!(
+        status.contains("Completed in 2s · 0s ago"),
+        "status line: {status}"
+    );
+
+    let width = 80;
+    let height = chat.desired_height(width);
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("create terminal");
+    terminal
+        .draw(|frame| chat.render(frame.area(), frame.buffer_mut()))
+        .expect("draw automatically added completed times");
+    assert_chatwidget_snapshot!(
+        "completed_turn_status_line_duration_and_age_without_run_state",
+        normalized_backend_snapshot(terminal.backend())
+    );
+}
+
+#[tokio::test]
+async fn completed_turn_status_line_does_not_duplicate_configured_run_state() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.config.tui_status_line = Some(vec![
+        "model-with-reasoning".to_string(),
+        "run-state".to_string(),
+    ]);
+    chat.on_task_started();
+    chat.on_task_complete(
+        /*last_agent_message*/ None,
+        /*duration_ms*/ Some(2_000),
+        /*from_replay*/ false,
+    );
+
+    let status = status_line_text(&chat).expect("enabled status line");
+    assert_eq!(status.matches("Completed in 2s").count(), 1);
+}
+
+#[tokio::test]
+async fn completed_turn_terminal_title_shows_and_refreshes_duration_and_age() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.config.tui_terminal_title = Some(vec!["model".to_string()]);
+    chat.on_task_started();
+    chat.on_task_complete(
+        /*last_agent_message*/ None,
+        /*duration_ms*/ Some(65_000),
+        /*from_replay*/ false,
+    );
+    chat.turn_lifecycle.last_completed_at = Some(Instant::now() - Duration::from_secs(125));
+
+    chat.pre_draw_tick();
+
+    let title = chat.last_terminal_title.as_deref().expect("terminal title");
+    assert!(
+        title.starts_with("Completed in 1m 05s · 2m 05s ago"),
+        "terminal title: {title}"
+    );
+    assert_eq!(title.matches("Completed in").count(), 1);
+}
+
+#[tokio::test]
+async fn failed_turn_does_not_add_completed_times_to_status_line() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.config.tui_status_line = Some(vec!["model-with-reasoning".to_string()]);
+    chat.on_task_started();
+
+    chat.turn_lifecycle.finish();
+    chat.refresh_status_line();
+
+    let status = status_line_text(&chat).expect("enabled status line");
+    assert!(!status.contains("Completed in"), "status line: {status}");
+}
+
+#[tokio::test]
+async fn next_turn_clears_completed_times_from_status_line() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.config.tui_status_line = Some(vec!["run-state".to_string()]);
+    chat.on_task_started();
+    chat.on_task_complete(
+        /*last_agent_message*/ None,
+        /*duration_ms*/ Some(1_000),
+        /*from_replay*/ false,
+    );
+
+    chat.on_task_started();
+
+    assert_eq!(status_line_text(&chat), Some("Working".to_string()));
+}
+
+#[tokio::test]
 async fn status_line_estimated_thread_cost_stops_after_backend_disables_feature() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     let thread_id = ThreadId::new();

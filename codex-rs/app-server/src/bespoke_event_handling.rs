@@ -56,6 +56,7 @@ use codex_app_server_protocol::ServerRequestPayload;
 use codex_app_server_protocol::StrictReviewRequiredNotification;
 use codex_app_server_protocol::ThreadGoalUpdatedNotification;
 use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::ThreadNameUpdatedNotification;
 use codex_app_server_protocol::ThreadRealtimeClosedNotification;
 use codex_app_server_protocol::ThreadRealtimeErrorNotification;
 use codex_app_server_protocol::ThreadRealtimeItemAddedNotification;
@@ -124,6 +125,7 @@ use std::time::UNIX_EPOCH;
 use tokio::sync::Mutex;
 use tokio::sync::oneshot;
 use tracing::error;
+use tracing::warn;
 
 enum CommandExecutionApprovalPresentation {
     Network(V2NetworkApprovalContext),
@@ -191,6 +193,14 @@ pub(crate) async fn apply_bespoke_event_handling(
             outgoing.abort_pending_server_requests().await;
             respond_to_pending_interrupts(&thread_state, &outgoing).await;
             let turn_failed = thread_state.lock().await.turn_summary.last_error.is_some();
+            let proposed_title = thread_state
+                .lock()
+                .await
+                .finish_thread_title_for_turn(&event_turn_id, !turn_failed);
+            if let Some(title) = proposed_title {
+                apply_completed_turn_title(conversation_id, title, &thread_manager, &outgoing)
+                    .await;
+            }
             thread_watch_manager
                 .note_turn_completed(&conversation_id.to_string(), turn_failed)
                 .await;
@@ -1103,6 +1113,9 @@ pub(crate) async fn apply_bespoke_event_handling(
             // consumers;
             // v2 clients receive the canonical FileChange item instead.
         }
+        EventMsg::ThreadTitleProposed(_) => {
+            // Internal control event: ThreadState retains the proposal until this turn completes.
+        }
         EventMsg::ExecCommandOutputDelta(exec_command_output_delta_event) => {
             let notification = item_event_to_server_notification(
                 EventMsg::ExecCommandOutputDelta(exec_command_output_delta_event),
@@ -1116,6 +1129,10 @@ pub(crate) async fn apply_bespoke_event_handling(
             // All per-thread requests are bound to a turn, so abort them.
             outgoing.abort_pending_server_requests().await;
             respond_to_pending_interrupts(&thread_state, &outgoing).await;
+            thread_state
+                .lock()
+                .await
+                .finish_thread_title_for_turn(&event_turn_id, false);
 
             thread_watch_manager
                 .note_turn_interrupted(&conversation_id.to_string())
@@ -1513,6 +1530,42 @@ async fn handle_turn_complete(
         outgoing,
     )
     .await;
+}
+
+async fn apply_completed_turn_title(
+    conversation_id: ThreadId,
+    title: String,
+    thread_manager: &Arc<ThreadManager>,
+    outgoing: &ThreadScopedOutgoingMessageSender,
+) {
+    match thread_manager.thread_name_source(conversation_id).await {
+        Ok(source) if source.allows_automatic_update() => {}
+        Ok(_) => return,
+        Err(err) => {
+            warn!(thread_id = %conversation_id, error = %err, "failed to read thread name source");
+            return;
+        }
+    }
+    let patch = codex_thread_store::ThreadMetadataPatch {
+        name: Some(Some(title.clone())),
+        name_source: Some(codex_thread_store::ThreadNameSource::ModelAuto),
+        ..Default::default()
+    };
+    if let Err(err) = thread_manager
+        .update_thread_metadata(conversation_id, patch, /*include_archived*/ false)
+        .await
+    {
+        warn!(thread_id = %conversation_id, error = %err, "failed to apply model thread title");
+        return;
+    }
+    outgoing
+        .send_server_notification(ServerNotification::ThreadNameUpdated(
+            ThreadNameUpdatedNotification {
+                thread_id: conversation_id.to_string(),
+                thread_name: Some(title),
+            },
+        ))
+        .await;
 }
 
 async fn handle_turn_interrupted(
@@ -3318,6 +3371,157 @@ mod tests {
                 additional_details: None,
             })
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn completed_turn_title_replaces_automatic_name_and_notifies_client() -> Result<()> {
+        let codex_home = TempDir::new()?;
+        let config = load_default_config_for_test(&codex_home).await;
+        let state_db = codex_state::StateRuntime::init(
+            config.sqlite.clone(),
+            config.model_provider_id.clone(),
+        )
+        .await?;
+        let thread_manager = Arc::new(
+            codex_core::test_support::thread_manager_with_models_provider_home_and_state(
+                CodexAuth::create_dummy_chatgpt_auth_for_testing(),
+                config.model_provider.clone(),
+                config.codex_home.to_path_buf(),
+                Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
+                Some(state_db),
+            ),
+        );
+        let new_thread = thread_manager
+            .start_thread(codex_core::StartThreadOptions::new(config))
+            .await?;
+        let conversation_id = new_thread.thread_id;
+        new_thread
+            .thread
+            .append_rollout_items(&[RolloutItem::EventMsg(EventMsg::UserMessage(
+                UserMessageEvent {
+                    message: "seed rollout".to_string(),
+                    ..Default::default()
+                },
+            ))])
+            .await?;
+        new_thread.thread.flush_rollout().await?;
+        thread_manager
+            .update_thread_metadata(
+                conversation_id,
+                codex_thread_store::ThreadMetadataPatch {
+                    name: Some(Some("temporary title".to_string())),
+                    name_source: Some(codex_thread_store::ThreadNameSource::InitialAuto),
+                    ..Default::default()
+                },
+                false,
+            )
+            .await?;
+        assert_eq!(
+            thread_manager.thread_name_source(conversation_id).await?,
+            codex_thread_store::ThreadNameSource::InitialAuto
+        );
+        let (tx, mut rx) = mpsc::channel(CHANNEL_CAPACITY);
+        let outgoing = ThreadScopedOutgoingMessageSender::new(
+            Arc::new(OutgoingMessageSender::new(
+                tx,
+                codex_analytics::AnalyticsEventsClient::disabled(),
+            )),
+            vec![ConnectionId(1)],
+            conversation_id,
+        );
+
+        apply_completed_turn_title(
+            conversation_id,
+            "conversation summary".to_string(),
+            &thread_manager,
+            &outgoing,
+        )
+        .await;
+
+        let stored = new_thread.thread.read_thread(false, false).await?;
+        assert_eq!(stored.name.as_deref(), Some("conversation summary"));
+        assert_eq!(
+            thread_manager.thread_name_source(conversation_id).await?,
+            codex_thread_store::ThreadNameSource::ModelAuto
+        );
+        assert!(matches!(
+            recv_broadcast_notification(&mut rx).await?,
+            ServerNotification::ThreadNameUpdated(ThreadNameUpdatedNotification {
+                thread_name: Some(name),
+                ..
+            }) if name == "conversation summary"
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn completed_turn_title_does_not_replace_manual_name() -> Result<()> {
+        let codex_home = TempDir::new()?;
+        let config = load_default_config_for_test(&codex_home).await;
+        let state_db = codex_state::StateRuntime::init(
+            config.sqlite.clone(),
+            config.model_provider_id.clone(),
+        )
+        .await?;
+        let thread_manager = Arc::new(
+            codex_core::test_support::thread_manager_with_models_provider_home_and_state(
+                CodexAuth::create_dummy_chatgpt_auth_for_testing(),
+                config.model_provider.clone(),
+                config.codex_home.to_path_buf(),
+                Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
+                Some(state_db),
+            ),
+        );
+        let new_thread = thread_manager
+            .start_thread(codex_core::StartThreadOptions::new(config))
+            .await?;
+        let conversation_id = new_thread.thread_id;
+        new_thread
+            .thread
+            .append_rollout_items(&[RolloutItem::EventMsg(EventMsg::UserMessage(
+                UserMessageEvent {
+                    message: "seed rollout".to_string(),
+                    ..Default::default()
+                },
+            ))])
+            .await?;
+        new_thread.thread.flush_rollout().await?;
+        thread_manager
+            .update_thread_metadata(
+                conversation_id,
+                codex_thread_store::ThreadMetadataPatch {
+                    name: Some(Some("my manual name".to_string())),
+                    name_source: Some(codex_thread_store::ThreadNameSource::Manual),
+                    ..Default::default()
+                },
+                false,
+            )
+            .await?;
+        let (tx, mut rx) = mpsc::channel(CHANNEL_CAPACITY);
+        let outgoing = ThreadScopedOutgoingMessageSender::new(
+            Arc::new(OutgoingMessageSender::new(
+                tx,
+                codex_analytics::AnalyticsEventsClient::disabled(),
+            )),
+            vec![ConnectionId(1)],
+            conversation_id,
+        );
+
+        apply_completed_turn_title(
+            conversation_id,
+            "must not replace".to_string(),
+            &thread_manager,
+            &outgoing,
+        )
+        .await;
+
+        let stored = new_thread.thread.read_thread(false, false).await?;
+        assert_eq!(stored.name.as_deref(), Some("my manual name"));
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
         Ok(())
     }
 

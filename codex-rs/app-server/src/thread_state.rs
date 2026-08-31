@@ -96,6 +96,7 @@ pub(crate) struct ThreadState {
     pub(crate) pending_rollbacks: Option<ConnectionRequestId>,
     pub(crate) turn_summary: TurnSummary,
     pub(crate) last_terminal_turn_id: Option<String>,
+    pending_thread_title: Option<(String, String)>,
     /// Lets an internal runtime replacement wait until the old listener has processed Core's
     /// `ShutdownComplete` event before that listener is superseded.
     shutdown_drain_waiter: Option<oneshot::Sender<()>>,
@@ -185,6 +186,9 @@ impl ThreadState {
             self.turn_summary.last_agent_message =
                 Some(ThreadItem::from(CoreTurnItem::AgentMessage(item.clone())));
         }
+        if let EventMsg::ThreadTitleProposed(payload) = event {
+            self.pending_thread_title = Some((event_turn_id.to_string(), payload.title.clone()));
+        }
         self.current_turn_history.handle_event(event);
         if matches!(event, EventMsg::TurnAborted(_) | EventMsg::TurnComplete(_)) {
             self.last_terminal_turn_id = Some(event_turn_id.to_string());
@@ -192,6 +196,20 @@ impl ThreadState {
                 self.current_turn_history.reset();
             }
         }
+    }
+
+    /// Returns and clears the title proposal for the terminal turn. Proposals from another turn
+    /// are discarded so delayed or replayed events cannot rename the current conversation.
+    pub(crate) fn finish_thread_title_for_turn(
+        &mut self,
+        turn_id: &str,
+        succeeded: bool,
+    ) -> Option<String> {
+        let title = self
+            .pending_thread_title
+            .take()
+            .and_then(|(proposal_turn_id, title)| (proposal_turn_id == turn_id).then_some(title));
+        succeeded.then_some(title).flatten()
     }
 
     pub(crate) fn note_thread_settings(&mut self, thread_settings: ThreadSettings) -> bool {
@@ -259,6 +277,57 @@ mod tests {
         ];
 
         assert_eq!(results, vec![true, false, true, false]);
+    }
+
+    #[test]
+    fn thread_title_proposal_is_returned_only_for_its_turn() {
+        let mut state = ThreadState::default();
+        state.track_current_turn_event(
+            "turn-1",
+            &EventMsg::ThreadTitleProposed(codex_protocol::protocol::ThreadTitleProposedEvent {
+                title: "first title".to_string(),
+            }),
+        );
+
+        assert_eq!(
+            state
+                .finish_thread_title_for_turn("turn-1", true)
+                .as_deref(),
+            Some("first title")
+        );
+        assert_eq!(state.finish_thread_title_for_turn("turn-1", true), None);
+    }
+
+    #[test]
+    fn latest_thread_title_proposal_wins_and_wrong_turn_is_discarded() {
+        let mut state = ThreadState::default();
+        for title in ["first", "latest"] {
+            state.track_current_turn_event(
+                "turn-1",
+                &EventMsg::ThreadTitleProposed(
+                    codex_protocol::protocol::ThreadTitleProposedEvent {
+                        title: title.to_string(),
+                    },
+                ),
+            );
+        }
+
+        assert_eq!(state.finish_thread_title_for_turn("turn-2", true), None);
+        assert_eq!(state.finish_thread_title_for_turn("turn-1", true), None);
+    }
+
+    #[test]
+    fn failed_turn_discards_thread_title_proposal() {
+        let mut state = ThreadState::default();
+        state.track_current_turn_event(
+            "turn-1",
+            &EventMsg::ThreadTitleProposed(codex_protocol::protocol::ThreadTitleProposedEvent {
+                title: "must not apply".to_string(),
+            }),
+        );
+
+        assert_eq!(state.finish_thread_title_for_turn("turn-1", false), None);
+        assert_eq!(state.finish_thread_title_for_turn("turn-1", true), None);
     }
 
     fn thread_settings(model: &str) -> ThreadSettings {

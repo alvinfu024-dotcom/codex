@@ -836,6 +836,19 @@ impl ThreadManager {
         }
     }
 
+    /// Reads the durable owner of a thread name. Missing legacy metadata is treated as manual by
+    /// the store, preventing automatic title generation from overwriting user-owned names.
+    pub async fn thread_name_source(
+        &self,
+        thread_id: ThreadId,
+    ) -> CodexResult<codex_thread_store::ThreadNameSource> {
+        self.state
+            .thread_store
+            .thread_name_source(thread_id)
+            .await
+            .map_err(|err| thread_store_metadata_update_error(thread_id, err))
+    }
+
     /// Moves a thread to, within, or out of a server-ordered section.
     pub async fn move_thread_to_section(
         &self,
