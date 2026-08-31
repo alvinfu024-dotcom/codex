@@ -3206,7 +3206,7 @@ async fn completed_turn_status_line_does_not_duplicate_configured_run_state() {
 }
 
 #[tokio::test]
-async fn completed_turn_terminal_title_shows_and_refreshes_duration_and_age() {
+async fn completed_turn_terminal_title_shows_and_refreshes_only_age() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.config.tui_terminal_title = Some(vec!["model".to_string()]);
     chat.on_task_started();
@@ -3220,11 +3220,8 @@ async fn completed_turn_terminal_title_shows_and_refreshes_duration_and_age() {
     chat.pre_draw_tick();
 
     let title = chat.last_terminal_title.as_deref().expect("terminal title");
-    assert!(
-        title.starts_with("Completed in 1m 05s · 2m 05s ago"),
-        "terminal title: {title}"
-    );
-    assert_eq!(title.matches("Completed in").count(), 1);
+    assert!(title.starts_with("2m 05s ago"), "terminal title: {title}");
+    assert!(!title.contains("Completed in"), "terminal title: {title}");
 }
 
 #[tokio::test]

@@ -347,7 +347,8 @@ impl ChatWidget {
 
         let completed_status = (!self.bottom_pane.is_task_running()
             && self.turn_lifecycle.last_completed_at.is_some())
-        .then(|| self.run_state_status_text());
+        .then(|| self.completed_age_text())
+        .flatten();
         let completed_status_present = completed_status.is_some();
         let mut previous = completed_status.as_ref().map(|_| TerminalTitleItem::Status);
         let mut title = completed_status.unwrap_or_default();
@@ -914,7 +915,9 @@ impl ChatWidget {
                 /*max_chars*/ 32,
             )),
             TerminalTitleItem::Spinner => self.terminal_title_spinner_text_at(now),
-            TerminalTitleItem::Status => Some(self.run_state_status_text()),
+            TerminalTitleItem::Status => self
+                .completed_age_text()
+                .or_else(|| Some(self.run_state_status_text())),
             TerminalTitleItem::Thread => self
                 .status_line_value_for_item(StatusLineItem::ThreadTitle)
                 .map(|value| Self::truncate_terminal_title_part(value, /*max_chars*/ 48)),
@@ -1033,6 +1036,22 @@ impl ChatWidget {
             TerminalTitleStatusKind::WaitingForBackgroundTerminal => "Waiting".to_string(),
             TerminalTitleStatusKind::Thinking => "Thinking".to_string(),
         }
+    }
+
+    /// Returns the compact completion age used by the terminal title card.
+    ///
+    /// The terminal title has limited horizontal space, so it intentionally omits
+    /// the task duration retained by the bottom status line.
+    fn completed_age_text(&self) -> Option<String> {
+        if self.bottom_pane.is_task_running() {
+            return None;
+        }
+        let completed_at = self.turn_lifecycle.last_completed_at?;
+        let completed_ago = Instant::now().saturating_duration_since(completed_at);
+        Some(format!(
+            "{} ago",
+            crate::status_indicator_widget::fmt_elapsed_compact(completed_ago.as_secs())
+        ))
     }
 
     pub(super) fn terminal_title_spinner_text_at(&self, now: Instant) -> Option<String> {
