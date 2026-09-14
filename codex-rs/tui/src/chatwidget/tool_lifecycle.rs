@@ -172,6 +172,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn handle_mcp_tool_call_started_now(&mut self, item: ThreadItem) {
+        self.update_go_review_footer_from_tool_call(&item, /*completed*/ false);
         let ThreadItem::McpToolCall {
             id,
             server,
@@ -198,6 +199,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn handle_mcp_tool_call_completed_now(&mut self, item: ThreadItem) {
+        self.update_go_review_footer_from_tool_call(&item, /*completed*/ true);
         self.flush_answer_stream_with_separator();
 
         let ThreadItem::McpToolCall {

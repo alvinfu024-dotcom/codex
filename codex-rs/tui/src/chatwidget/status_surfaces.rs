@@ -231,6 +231,9 @@ impl ChatWidget {
             self.frame_requester
                 .schedule_frame_in(COMPLETED_AGO_REFRESH_INTERVAL);
         }
+        if let Some(remaining) = self.go_review_pass_linger_remaining(Instant::now()) {
+            self.frame_requester.schedule_frame_in(remaining);
+        }
         let hyperlink_url = selections
             .status_line_items
             .contains(&StatusLineItem::PullRequestNumber)
@@ -1016,7 +1019,7 @@ impl ChatWidget {
             return format!(
                 "Completed in {} · {} ago",
                 crate::status_indicator_widget::fmt_elapsed_compact(duration.as_secs()),
-                crate::status_indicator_widget::fmt_elapsed_compact(completed_ago.as_secs())
+                crate::status_indicator_widget::fmt_elapsed_ago(completed_ago.as_secs())
             );
         }
 
@@ -1050,7 +1053,7 @@ impl ChatWidget {
         let completed_ago = Instant::now().saturating_duration_since(completed_at);
         Some(format!(
             "{} ago",
-            crate::status_indicator_widget::fmt_elapsed_compact(completed_ago.as_secs())
+            crate::status_indicator_widget::fmt_elapsed_ago(completed_ago.as_secs())
         ))
     }
 

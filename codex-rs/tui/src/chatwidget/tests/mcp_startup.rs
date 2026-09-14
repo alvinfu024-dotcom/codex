@@ -36,7 +36,7 @@ async fn mcp_status_line_shows_startup_progress() {
 
     assert_eq!(
         chat.status_line_value_for_item(StatusLineItem::McpServers),
-        Some("go-review starting (0/2)".to_string())
+        Some("go-review starting".to_string())
     );
 }
 
@@ -53,7 +53,7 @@ async fn mcp_status_line_persists_ready_servers_after_startup() {
     assert!(chat.mcp_startup_status.is_none());
     assert_eq!(
         chat.status_line_value_for_item(StatusLineItem::McpServers),
-        Some("go-review".to_string())
+        Some("go-review ready".to_string())
     );
 }
 
@@ -935,4 +935,170 @@ async fn app_server_mcp_startup_next_round_after_lag_can_settle_without_starting
     assert!(summary_text.contains("MCP client for `alpha` failed to start: handshake failed"));
     assert!(summary_text.contains("MCP startup incomplete (failed: alpha)"));
     assert!(!chat.bottom_pane.is_task_running());
+}
+
+fn go_review_tool_call(
+    id: &str,
+    check: &str,
+    completed: bool,
+    passed: Option<bool>,
+    error: Option<&str>,
+) -> ThreadItem {
+    let result = passed.map(|passed| {
+        Box::new(codex_app_server_protocol::McpToolCallResult {
+            content: vec![json!({
+                "type": "text",
+                "text": format!(
+                    r#"{{"check":"{check}","passed":{passed},"exit_code":{exit},"output":""}}"#,
+                    check = check,
+                    passed = passed,
+                    exit = if passed { 0 } else { 1 }
+                )
+            })],
+            structured_content: None,
+            meta: None,
+        })
+    });
+    ThreadItem::McpToolCall {
+        id: id.to_string(),
+        server: "go-review".to_string(),
+        tool: "check_go_code".to_string(),
+        status: if completed {
+            codex_app_server_protocol::McpToolCallStatus::Completed
+        } else {
+            codex_app_server_protocol::McpToolCallStatus::InProgress
+        },
+        arguments: json!({ "check": check, "project": "inno-cloud" }),
+        app_context: None,
+        mcp_app_resource_uri: None,
+        plugin_id: None,
+        read_only_hint: None,
+        result,
+        error: error.map(|message| codex_app_server_protocol::McpToolCallError {
+            message: message.to_string(),
+        }),
+        duration_ms: completed.then_some(12),
+    }
+}
+
+#[tokio::test]
+async fn mcp_status_line_shows_starting_before_first_event() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.set_mcp_startup_expected_servers(["go-review".to_string()]);
+
+    assert_eq!(
+        chat.status_line_value_for_item(StatusLineItem::McpServers),
+        Some("go-review starting".to_string())
+    );
+}
+
+#[tokio::test]
+async fn mcp_status_line_tracks_go_review_check_lifecycle() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.set_mcp_startup_expected_servers(["go-review".to_string()]);
+    notify_mcp_status(&mut chat, "go-review", McpServerStartupState::Ready);
+
+    chat.handle_mcp_tool_call_started_now(go_review_tool_call(
+        "call-lint",
+        "lint",
+        /*completed*/ false,
+        /*passed*/ None,
+        /*error*/ None,
+    ));
+    assert_eq!(
+        chat.status_line_value_for_item(StatusLineItem::McpServers),
+        Some("go-review lint".to_string())
+    );
+
+    chat.handle_mcp_tool_call_completed_now(go_review_tool_call(
+        "call-lint",
+        "lint",
+        /*completed*/ true,
+        /*passed*/ Some(true),
+        /*error*/ None,
+    ));
+    assert_eq!(
+        chat.status_line_value_for_item(StatusLineItem::McpServers),
+        Some("go-review lint pass".to_string())
+    );
+
+    chat.force_go_review_pass_linger_elapsed();
+    assert_eq!(
+        chat.status_line_value_for_item(StatusLineItem::McpServers),
+        Some("go-review ready".to_string())
+    );
+}
+
+#[tokio::test]
+async fn mcp_status_line_shows_go_review_check_failure() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.set_mcp_startup_expected_servers(["go-review".to_string()]);
+    notify_mcp_status(&mut chat, "go-review", McpServerStartupState::Ready);
+
+    chat.handle_mcp_tool_call_started_now(go_review_tool_call(
+        "call-test",
+        "test",
+        /*completed*/ false,
+        /*passed*/ None,
+        /*error*/ None,
+    ));
+    chat.handle_mcp_tool_call_completed_now(go_review_tool_call(
+        "call-test",
+        "test",
+        /*completed*/ true,
+        /*passed*/ Some(false),
+        /*error*/ None,
+    ));
+    assert_eq!(
+        chat.status_line_value_for_item(StatusLineItem::McpServers),
+        Some("go-review test fail".to_string())
+    );
+}
+
+#[tokio::test]
+async fn mcp_status_line_shows_go_review_tool_error_as_fail() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.set_mcp_startup_expected_servers(["go-review".to_string()]);
+    notify_mcp_status(&mut chat, "go-review", McpServerStartupState::Ready);
+
+    chat.handle_mcp_tool_call_started_now(go_review_tool_call(
+        "call-vet", "vet", /*completed*/ false, /*passed*/ None, /*error*/ None,
+    ));
+    chat.handle_mcp_tool_call_completed_now(go_review_tool_call(
+        "call-vet",
+        "vet",
+        /*completed*/ true,
+        /*passed*/ None,
+        /*error*/ Some("handshake failed"),
+    ));
+    assert_eq!(
+        chat.status_line_value_for_item(StatusLineItem::McpServers),
+        Some("go-review vet fail".to_string())
+    );
+}
+
+#[tokio::test]
+async fn mcp_status_line_ignores_unrelated_mcp_tool_calls() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.set_mcp_startup_expected_servers(["go-review".to_string()]);
+    notify_mcp_status(&mut chat, "go-review", McpServerStartupState::Ready);
+
+    chat.handle_mcp_tool_call_started_now(ThreadItem::McpToolCall {
+        id: "other".to_string(),
+        server: "codex_apps".to_string(),
+        tool: "list_apps".to_string(),
+        status: codex_app_server_protocol::McpToolCallStatus::InProgress,
+        arguments: json!({}),
+        app_context: None,
+        mcp_app_resource_uri: None,
+        plugin_id: None,
+        read_only_hint: None,
+        result: None,
+        error: None,
+        duration_ms: None,
+    });
+    assert_eq!(
+        chat.status_line_value_for_item(StatusLineItem::McpServers),
+        Some("go-review ready".to_string())
+    );
 }

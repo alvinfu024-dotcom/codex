@@ -50,7 +50,7 @@ impl StatusSurfacePreviewItem {
             StatusSurfacePreviewItem::Status => "Working",
             StatusSurfacePreviewItem::ThreadTitle => "thread title",
             StatusSurfacePreviewItem::GitBranch => "feat/awesome-feature",
-            StatusSurfacePreviewItem::McpServers => "go-review",
+            StatusSurfacePreviewItem::McpServers => "go-review ready",
             StatusSurfacePreviewItem::PullRequestNumber => "PR #123",
             StatusSurfacePreviewItem::BranchChanges => "+12 -3",
             StatusSurfacePreviewItem::Permissions => "Workspace",

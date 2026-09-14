@@ -934,6 +934,9 @@ pub struct PromptOptimizerLocalEvaluatorConfigToml {
     pub base_url: String,
     #[serde(default)]
     pub model: String,
+    /// Environment variable that stores the remote evaluator API key.
+    #[serde(default)]
+    pub api_key_env: String,
     #[serde(default = "default_prompt_optimizer_local_evaluator_timeout_ms")]
     pub timeout_ms: u64,
     #[serde(default = "default_prompt_optimizer_local_evaluator_max_input_chars")]
@@ -948,6 +951,7 @@ impl Default for PromptOptimizerLocalEvaluatorConfigToml {
             enabled: false,
             base_url: default_prompt_optimizer_local_evaluator_base_url(),
             model: String::new(),
+            api_key_env: String::new(),
             timeout_ms: default_prompt_optimizer_local_evaluator_timeout_ms(),
             max_input_chars: default_prompt_optimizer_local_evaluator_max_input_chars(),
             max_output_chars: default_prompt_optimizer_local_evaluator_max_output_chars(),
@@ -960,7 +964,7 @@ fn default_prompt_optimizer_langfuse_host() -> String {
 }
 
 fn default_prompt_optimizer_local_evaluator_base_url() -> String {
-    "http://127.0.0.1:4000/v1".to_string()
+    String::new()
 }
 
 const fn default_prompt_optimizer_max_input_chars() -> usize {

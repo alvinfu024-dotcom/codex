@@ -631,6 +631,10 @@ pub(crate) struct ChatWidget {
     /// Latest per-server MCP startup result. Unlike `mcp_startup_status`, this survives startup
     /// completion and backs the persistent status-line MCP item.
     mcp_server_statuses: BTreeMap<String, McpStartupStatus>,
+    /// In-flight go-review `check_go_code` call shown by the footer.
+    go_review_active_call: Option<mcp_startup::GoReviewActiveCall>,
+    /// Last completed go-review check, including a short pass linger.
+    go_review_last_result: Option<mcp_startup::GoReviewLastResult>,
     /// After startup settles, ignore stale updates until enough notifications confirm a new round.
     mcp_startup_ignore_updates_until_next_start: bool,
     /// A lag signal for the next round means terminal-only updates are enough to settle it.

@@ -77,6 +77,14 @@ pub fn fmt_elapsed_compact(elapsed_secs: u64) -> String {
     format!("{hours}h {minutes:02}m {seconds:02}s")
 }
 
+/// Compact relative age for footer/title `ago` labels.
+///
+/// Always uses whole minutes so long ages stay short and comparable:
+/// `0m`, `1m`, `198m`, `1000m`.
+pub fn fmt_elapsed_ago(elapsed_secs: u64) -> String {
+    format!("{}m", elapsed_secs / 60)
+}
+
 impl StatusIndicatorWidget {
     pub(crate) fn new(
         app_event_tx: AppEventSender,
@@ -322,6 +330,17 @@ mod tests {
         assert_eq!(fmt_elapsed_compact(/*elapsed_secs*/ 3600), "1h 00m 00s");
         assert_eq!(fmt_elapsed_compact(3600 + 60 + 1), "1h 01m 01s");
         assert_eq!(fmt_elapsed_compact(25 * 3600 + 2 * 60 + 3), "25h 02m 03s");
+    }
+
+    #[test]
+    fn fmt_elapsed_ago_uses_whole_minutes() {
+        assert_eq!(fmt_elapsed_ago(/*elapsed_secs*/ 0), "0m");
+        assert_eq!(fmt_elapsed_ago(/*elapsed_secs*/ 49), "0m");
+        assert_eq!(fmt_elapsed_ago(/*elapsed_secs*/ 60), "1m");
+        assert_eq!(fmt_elapsed_ago(60 + 49), "1m");
+        assert_eq!(fmt_elapsed_ago(3 * 3600 + 18 * 60 + 56), "198m");
+        assert_eq!(fmt_elapsed_ago(1000 * 60), "1000m");
+        assert_eq!(fmt_elapsed_ago(25 * 3600), "1500m");
     }
 
     #[test]

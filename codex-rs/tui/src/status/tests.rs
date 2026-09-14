@@ -82,7 +82,7 @@ async fn local_analysis_status_reflects_effective_configuration() {
     assert_eq!(
         format_local_analysis(&config),
         "on",
-        "an incomplete model name must not render empty parentheses"
+        "an unspecified evaluator model uses the remote default and must not render empty parentheses"
     );
 }
 

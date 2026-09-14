@@ -1,10 +1,13 @@
 use crate::config::PromptOptimizerConfig;
+use crate::prompt_optimizer_local_evaluator::EvaluatorRuntime;
 use crate::prompt_optimizer_local_evaluator::evaluate_prompt_with_local_model;
 use crate::prompt_optimizer_local_evaluator::local_evaluator_score_payload;
 use codex_http_client::ClientRouteClass;
 use codex_http_client::HttpClient;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::HttpResponse;
+use codex_http_client::OutboundProxyPolicy;
+use codex_login::AuthManager;
 use codex_protocol::ThreadId;
 use serde::Serialize;
 use serde_json::Value;
@@ -31,10 +34,13 @@ pub(crate) struct PromptOptimizerScore {
     pub(crate) reasons: Vec<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct PromptOptimizerReporter {
     config: Arc<PromptOptimizerConfig>,
     client: Option<HttpClient>,
+    outbound_proxy_policy: OutboundProxyPolicy,
+    auth_manager: Option<Arc<AuthManager>>,
+    session_provider_base_url: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -78,8 +84,11 @@ impl PromptOptimizerReporter {
     pub(crate) fn new(
         config: &PromptOptimizerConfig,
         http_client_factory: HttpClientFactory,
+        auth_manager: Option<Arc<AuthManager>>,
+        session_provider_base_url: Option<String>,
     ) -> Self {
         let config = Arc::new(config.clone());
+        let outbound_proxy_policy = http_client_factory.outbound_proxy_policy();
         let client = if config.enabled {
             let url = langfuse_url(&config.langfuse_host, LANGFUSE_OTLP_TRACES_PATH);
             match http_client_factory
@@ -94,7 +103,13 @@ impl PromptOptimizerReporter {
         } else {
             None
         };
-        Self { config, client }
+        Self {
+            config,
+            client,
+            outbound_proxy_policy,
+            auth_manager,
+            session_provider_base_url,
+        }
     }
 
     #[cfg(test)]
@@ -102,6 +117,9 @@ impl PromptOptimizerReporter {
         Self {
             config: Arc::new(PromptOptimizerConfig::default()),
             client: None,
+            outbound_proxy_policy: OutboundProxyPolicy::ReqwestDefault,
+            auth_manager: None,
+            session_provider_base_url: None,
         }
     }
 
@@ -121,8 +139,13 @@ impl PromptOptimizerReporter {
             return;
         };
         let config = Arc::clone(&self.config);
+        let runtime = EvaluatorRuntime {
+            http_client_factory: HttpClientFactory::new(self.outbound_proxy_policy),
+            auth_manager: self.auth_manager.clone(),
+            session_provider_base_url: self.session_provider_base_url.clone(),
+        };
         tokio::spawn(async move {
-            if let Err(err) = send_langfuse_event(&client, &config, snapshot).await {
+            if let Err(err) = send_langfuse_event(&client, &config, snapshot, &runtime).await {
                 tracing::warn!(error = %err, "failed to report prompt optimizer event");
             }
         });
@@ -320,6 +343,7 @@ async fn send_langfuse_event(
     client: &HttpClient,
     config: &PromptOptimizerConfig,
     snapshot: PromptOptimizerTurnSnapshot,
+    runtime: &EvaluatorRuntime,
 ) -> anyhow::Result<()> {
     let trace_id = langfuse_trace_id(&snapshot);
     let trace_url = langfuse_url(&config.langfuse_host, LANGFUSE_OTLP_TRACES_PATH);
@@ -343,7 +367,7 @@ async fn send_langfuse_event(
         .await?;
     ensure_langfuse_success(score_response, "score").await?;
     if config.local_evaluator.enabled {
-        report_local_evaluator_score(client, config, &snapshot, &trace_id).await?;
+        report_local_evaluator_score(client, config, &snapshot, &trace_id, runtime).await?;
     }
     Ok(())
 }
@@ -353,9 +377,10 @@ async fn report_local_evaluator_score(
     config: &PromptOptimizerConfig,
     snapshot: &PromptOptimizerTurnSnapshot,
     trace_id: &str,
+    runtime: &EvaluatorRuntime,
 ) -> anyhow::Result<()> {
     let analysis =
-        evaluate_prompt_with_local_model(client, &config.local_evaluator, snapshot).await?;
+        evaluate_prompt_with_local_model(&config.local_evaluator, snapshot, runtime).await?;
     let score_url = langfuse_url(&config.langfuse_host, LANGFUSE_SCORES_PATH);
     let response = client
         .post(score_url)

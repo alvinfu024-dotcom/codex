@@ -2845,7 +2845,8 @@
             }
           ],
           "default": {
-            "base_url": "http://127.0.0.1:4000/v1",
+            "api_key_env": "",
+            "base_url": "",
             "enabled": false,
             "max_input_chars": 12000,
             "max_output_chars": 12000,
@@ -2889,8 +2890,13 @@
     "PromptOptimizerLocalEvaluatorConfigToml": {
       "additionalProperties": false,
       "properties": {
+        "api_key_env": {
+          "default": "",
+          "description": "Environment variable that stores the remote evaluator API key.",
+          "type": "string"
+        },
         "base_url": {
-          "default": "http://127.0.0.1:4000/v1",
+          "default": "",
           "type": "string"
         },
         "enabled": {

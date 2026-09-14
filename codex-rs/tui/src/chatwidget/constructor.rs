@@ -168,6 +168,8 @@ impl ChatWidget {
             mcp_startup_expected_servers: None,
             mcp_enabled_server_names: BTreeSet::new(),
             mcp_server_statuses: BTreeMap::new(),
+            go_review_active_call: None,
+            go_review_last_result: None,
             mcp_startup_ignore_updates_until_next_start: false,
             mcp_startup_allow_terminal_only_next_round: false,
             mcp_startup_pending_next_round: HashMap::new(),

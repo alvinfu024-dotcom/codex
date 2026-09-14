@@ -12738,7 +12738,7 @@ fn prompt_optimizer_enabled_requires_credentials() {
 }
 
 #[test]
-fn prompt_optimizer_local_evaluator_requires_model_when_enabled() {
+fn prompt_optimizer_local_evaluator_allows_empty_model_when_enabled() {
     let cfg = codex_config::types::PromptOptimizerConfigToml {
         enabled: true,
         public_key: "pk-test".to_string(),
@@ -12750,12 +12750,10 @@ fn prompt_optimizer_local_evaluator_requires_model_when_enabled() {
         ..Default::default()
     };
 
-    let err = super::resolve_prompt_optimizer_config(Some(cfg))
-        .expect_err("enabled local evaluator must require a model");
+    let resolved = super::resolve_prompt_optimizer_config(Some(cfg))
+        .expect("empty evaluator model should inherit the remote default");
 
-    assert!(
-        err.to_string()
-            .contains("prompt_optimizer.local_evaluator.model must not be empty"),
-        "unexpected error: {err}"
-    );
+    assert!(resolved.local_evaluator.enabled);
+    assert!(resolved.local_evaluator.model.is_empty());
+    assert!(resolved.local_evaluator.base_url.is_empty());
 }

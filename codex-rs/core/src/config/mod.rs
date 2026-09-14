@@ -1071,6 +1071,7 @@ pub struct PromptOptimizerLocalEvaluatorConfig {
     pub enabled: bool,
     pub base_url: String,
     pub model: String,
+    pub api_key_env: String,
     pub timeout_ms: u64,
     pub max_input_chars: usize,
     pub max_output_chars: usize,
@@ -1106,6 +1107,7 @@ impl From<PromptOptimizerLocalEvaluatorConfigToml> for PromptOptimizerLocalEvalu
             enabled: value.enabled,
             base_url: value.base_url,
             model: value.model,
+            api_key_env: value.api_key_env,
             timeout_ms: value.timeout_ms,
             max_input_chars: value.max_input_chars,
             max_output_chars: value.max_output_chars,
@@ -2966,18 +2968,7 @@ fn resolve_prompt_optimizer_config(
         ));
     }
     if config.local_evaluator.enabled {
-        if config.local_evaluator.base_url.trim().is_empty() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "prompt_optimizer.local_evaluator.base_url must not be empty when enabled",
-            ));
-        }
-        if config.local_evaluator.model.trim().is_empty() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "prompt_optimizer.local_evaluator.model must not be empty when enabled",
-            ));
-        }
+        // 未指定 model 时不报错，由远端使用默认模型。
         if config.local_evaluator.timeout_ms == 0 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,

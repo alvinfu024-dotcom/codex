@@ -14,6 +14,7 @@ use std::time::Duration;
 use wiremock::Mock;
 use wiremock::MockServer;
 use wiremock::ResponseTemplate;
+use wiremock::matchers::body_string_contains;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
 
@@ -273,6 +274,47 @@ async fn prompt_optimizer_local_evaluator_failure_does_not_fail_turn() -> Result
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prompt_optimizer_session_model_scores_when_evaluator_model_is_omitted() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    mount_prompt_optimizer_responses_turn(&server).await;
+    mount_langfuse_success(&server).await;
+    mount_session_evaluator_success(&server).await;
+    let server_uri = server.uri();
+
+    let test = test_codex()
+        .with_config(move |config| {
+            config.prompt_optimizer.enabled = true;
+            config.prompt_optimizer.langfuse_host = server_uri;
+            config.prompt_optimizer.public_key = "pk-test".to_string();
+            config.prompt_optimizer.secret_key = "sk-test".to_string();
+            config.prompt_optimizer.capture_content = true;
+            config.prompt_optimizer.local_evaluator.enabled = true;
+            config.prompt_optimizer.local_evaluator.model.clear();
+            config.prompt_optimizer.local_evaluator.base_url.clear();
+        })
+        .build_with_auto_env(&server)
+        .await?;
+
+    test.submit_turn_with_permission_profile(
+        "修复 file.rs error，并通过 test 验收，必须默认关闭",
+        PermissionProfile::Disabled,
+    )
+    .await?;
+
+    let requests = wait_for_langfuse_requests(&server, /*expected*/ 3).await;
+    let llm_score = requests
+        .iter()
+        .filter(|(path, _)| path == "/api/public/scores")
+        .map(|(_, body)| body)
+        .find(|score| score["name"] == "prompt_quality_llm")
+        .expect("session evaluator score should be reported");
+    assert_eq!(llm_score["value"], 0.91);
+    Ok(())
+}
+
 async fn mount_prompt_optimizer_responses_turn(server: &MockServer) {
     mount_sse_once(
         server,
@@ -283,6 +325,20 @@ async fn mount_prompt_optimizer_responses_turn(server: &MockServer) {
         ]),
     )
     .await;
+}
+
+async fn mount_session_evaluator_success(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .and(body_string_contains("请评估下面这个用户 prompt"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "output_text": serde_json::json!({
+                "score": 0.91,
+                "reasons": ["目标明确"]
+            }).to_string()
+        })))
+        .mount(server)
+        .await;
 }
 
 async fn mount_langfuse_success(server: &MockServer) {

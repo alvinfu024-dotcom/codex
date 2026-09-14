@@ -85,7 +85,7 @@ async fn resumed_session_hides_unknown_token_usage_until_an_update_arrives() {
     chat.refresh_status_line();
     assert_eq!(
         status_line_text(&chat),
-        Some("Context 30% left · Context 70% used · 0 in · 0 out".to_string())
+        Some("Context ███████░░░ 70% used · 30% left".to_string())
     );
 }
 
@@ -3150,7 +3150,7 @@ async fn completed_turn_status_line_shows_duration_and_completed_age() {
 
     assert_eq!(
         status_line_text(&chat),
-        Some("Completed in 1m 05s · 2m 05s ago".to_string())
+        Some("Completed in 1m 05s · 2m ago".to_string())
     );
 }
 
@@ -3171,7 +3171,7 @@ async fn completed_turn_status_line_adds_times_without_run_state_configuration()
 
     let status = status_line_text(&chat).expect("enabled status line");
     assert!(
-        status.contains("Completed in 2s · 0s ago"),
+        status.contains("Completed in 2s · 0m ago"),
         "status line: {status}"
     );
 
@@ -3220,7 +3220,7 @@ async fn completed_turn_terminal_title_shows_and_refreshes_only_age() {
     chat.pre_draw_tick();
 
     let title = chat.last_terminal_title.as_deref().expect("terminal title");
-    assert!(title.starts_with("2m 05s ago"), "terminal title: {title}");
+    assert!(title.starts_with("2m ago"), "terminal title: {title}");
     assert!(!title.contains("Completed in"), "terminal title: {title}");
 }
 
@@ -3425,7 +3425,10 @@ async fn completed_turn_refreshes_credits_only_terminal_title() {
             groups: Vec::new(),
         })),
     ));
-    assert_eq!(chat.last_terminal_title, Some("6.2 credits".to_string()));
+    assert_eq!(
+        chat.last_terminal_title,
+        Some("0m ago | 6.2 credits".to_string())
+    );
 }
 
 #[tokio::test]

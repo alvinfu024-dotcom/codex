@@ -10,7 +10,7 @@
 2. 在核心 turn 生命周期中收集本轮 prompt、最终输出和模型请求元数据。
 3. 通过独立 reporter 异步上报到本地 Langfuse v4。
 4. 使用本地规则评分器生成 prompt score。
-5. 可选启用本地 OpenAI-compatible 模型异步分析 prompt，生成 LLM score 和优化建议。
+5. 可选启用 LLM 评估器异步分析 prompt，生成 LLM score 和优化建议。未指定 base_url 时复用当前会话 provider；未指定 model 时不传模型名，由远端使用默认模型。鉴权按显式 `api_key_env`、当前主会话、`~/.codex/auth.json` 兼容回退的顺序选择，确保不同入口默认与各自主会话一致。
 6. trace 通过 Langfuse OTLP `/api/public/otel/v1/traces` 写入，score 通过 v4 兼容的 `/api/public/scores` 写入。
 
 ## 配置
@@ -30,7 +30,7 @@ max_output_chars = 12000
 
 [prompt_optimizer.local_evaluator]
 enabled = false
-base_url = "http://127.0.0.1:4000/v1"
+base_url = "https://ai.shiningspace.com:8090"
 model = ""
 timeout_ms = 30000
 max_input_chars = 12000
@@ -67,7 +67,7 @@ max_output_chars = 12000
 
 ## 评分器
 
-第一阶段使用规则版评分，不依赖额外模型调用。
+规则评分始终执行。启用 local_evaluator 后追加 LLM 分：未指定 base_url 时走会话远端 Responses API；显式远端 base_url 也走 Responses API，本机 loopback 走 Chat Completions。未指定 model 时不传模型名，由远端使用默认模型。API Key 优先使用显式 `api_key_env`，否则复用当前主会话鉴权；主会话无凭据时才读取 `~/.codex/auth.json` 兼容回退。
 
 建议维度：
 
@@ -81,7 +81,7 @@ max_output_chars = 12000
 
 ## 本地模型分析
 
-本地模型分析默认关闭。启用后，reporter 在主 turn 完成后后台调用 OpenAI-compatible `/chat/completions` endpoint，请求本地模型返回结构化 JSON。
+LLM 评估默认关闭。启用后，reporter 在主 turn 完成后后台调用评分模型返回结构化 JSON。远端使用 Responses API，本机 loopback 使用 chat completions。
 
 要求：
 

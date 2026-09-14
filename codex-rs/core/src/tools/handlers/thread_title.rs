@@ -16,7 +16,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 
 const TOOL_NAME: &str = "set_thread_title";
-const TOOL_DESCRIPTION: &str = "After successfully completing each user task, call this exactly once immediately before the final answer. Summarize the completed task's main topic using the whole relevant conversation, not merely the latest message. Provide a concise plain-text title; omit URLs, image references, Markdown, status text, and model names. Do not call this for failed, interrupted, or blocked tasks.";
+const TOOL_DESCRIPTION: &str = "After each successfully completed user task, call this exactly once immediately before the final answer. Keep a concise current-task summary on every call. Initialize a rolling summary of the relevant conversation on the first successful task. Every five successfully completed user tasks, refresh it; between refreshes, preserve the latest rolling summary and only replace the current-task summary. Always use `<rolling summary>：<current task summary>` without writing the angle-bracket placeholders literally. The rolling summary itself is the prefix. Do not add a fixed prefix such as `评论：` or `多轮总结：`. Omit URLs, image references, Markdown, status text, and model names. Do not call this for failed, interrupted, or blocked tasks, and do not count those tasks toward the five-task interval.";
 
 pub struct ThreadTitleHandler;
 

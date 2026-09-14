@@ -235,7 +235,20 @@ fn status_dashboard_mcp_line(
     }
 
     segments.sort_by(|(_, left), (_, right)| left.cmp(right));
-    status_line_from_segments(segments, use_theme_colors)
+    let failed = segments
+        .iter()
+        .any(|(_, value)| mcp_status_is_failure(value));
+    if failed {
+        status_line_from_segments_with_resolver(segments, use_theme_colors, |_| {
+            foreground_style_for_scopes(StatusLineAccent::Warning.scopes())
+        })
+    } else {
+        status_line_from_segments(segments, use_theme_colors)
+    }
+}
+
+fn mcp_status_is_failure(value: &str) -> bool {
+    value.ends_with(" fail") || value.ends_with(" failed")
 }
 
 fn status_dashboard_usage_line(

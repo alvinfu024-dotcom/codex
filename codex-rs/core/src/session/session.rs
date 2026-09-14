@@ -1418,6 +1418,8 @@ impl Session {
                 prompt_optimizer: crate::prompt_optimizer::PromptOptimizerReporter::new(
                     &config.prompt_optimizer,
                     config.http_client_factory(),
+                    Some(Arc::clone(&auth_manager)),
+                    session_configuration.provider.info().base_url.clone(),
                 ),
                 executed_tool_calls,
                 code_mode_service: crate::tools::code_mode::CodeModeService::new(

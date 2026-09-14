@@ -14,6 +14,52 @@ use super::ChatWidget;
 const MCP_STARTUP_SINGLE_HEADER_PREFIX: &str = "Booting MCP server:";
 const MCP_STARTUP_MULTI_HEADER_PREFIX: &str = "Starting MCP servers";
 const GO_REVIEW_MCP_SERVER_NAME: &str = "go-review";
+const GO_REVIEW_CHECK_TOOL_NAME: &str = "check_go_code";
+const GO_REVIEW_PASS_LINGER: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Compact go-review check kinds shown in the footer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GoReviewCheck {
+    Lint,
+    Vet,
+    Test,
+    Check,
+}
+
+impl GoReviewCheck {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "lint" => Some(Self::Lint),
+            "vet" => Some(Self::Vet),
+            "test" => Some(Self::Test),
+            _ => None,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Lint => "lint",
+            Self::Vet => "vet",
+            Self::Test => "test",
+            Self::Check => "check",
+        }
+    }
+}
+
+/// In-flight go-review tool call used by the footer.
+#[derive(Debug, Clone)]
+pub(crate) struct GoReviewActiveCall {
+    call_id: String,
+    check: GoReviewCheck,
+}
+
+/// Last completed go-review check retained for footer display.
+#[derive(Debug, Clone)]
+pub(crate) struct GoReviewLastResult {
+    check: GoReviewCheck,
+    passed: bool,
+    expires_at: Option<std::time::Instant>,
+}
 
 #[derive(Debug, Clone)]
 pub(crate) enum McpStartupStatus {
@@ -281,50 +327,131 @@ impl ChatWidget {
     ) -> Vec<(crate::bottom_pane::StatusLineItem, String)> {
         use crate::bottom_pane::StatusLineItem;
 
+        self.go_review_footer_text(std::time::Instant::now())
+            .into_iter()
+            .map(|value| (StatusLineItem::McpServers, value))
+            .collect()
+    }
+
+    /// Returns the compact footer label for go-review process and check status.
+    fn go_review_footer_text(&self, now: std::time::Instant) -> Option<String> {
+        if let Some(active) = &self.go_review_active_call {
+            return Some(format!(
+                "{GO_REVIEW_MCP_SERVER_NAME} {}",
+                active.check.as_str()
+            ));
+        }
+
         match self.mcp_server_statuses.get(GO_REVIEW_MCP_SERVER_NAME) {
-            Some(McpStartupStatus::Starting) => {
-                let total = self
-                    .mcp_enabled_server_names
-                    .len()
-                    .max(self.mcp_server_statuses.len());
-                let completed = self
-                    .mcp_server_statuses
-                    .values()
-                    .filter(|status| !matches!(status, McpStartupStatus::Starting))
-                    .count();
-                vec![(
-                    StatusLineItem::McpServers,
-                    format!("{GO_REVIEW_MCP_SERVER_NAME} starting ({completed}/{total})"),
-                )]
-            }
-            Some(McpStartupStatus::Ready) => {
-                vec![(
-                    StatusLineItem::McpServers,
-                    GO_REVIEW_MCP_SERVER_NAME.to_string(),
-                )]
-            }
             Some(McpStartupStatus::Failed { .. }) => {
-                vec![(
-                    StatusLineItem::McpServers,
-                    format!("{GO_REVIEW_MCP_SERVER_NAME} failed"),
-                )]
+                return Some(format!("{GO_REVIEW_MCP_SERVER_NAME} failed"));
             }
             Some(McpStartupStatus::Cancelled) => {
-                vec![(
-                    StatusLineItem::McpServers,
-                    format!("{GO_REVIEW_MCP_SERVER_NAME} cancelled"),
-                )]
+                return Some(format!("{GO_REVIEW_MCP_SERVER_NAME} cancelled"));
+            }
+            _ => {}
+        }
+
+        if let Some(result) = &self.go_review_last_result {
+            let visible = result.expires_at.is_none_or(|expires_at| now < expires_at);
+            if visible {
+                let outcome = if result.passed { "pass" } else { "fail" };
+                return Some(format!(
+                    "{GO_REVIEW_MCP_SERVER_NAME} {} {outcome}",
+                    result.check.as_str()
+                ));
+            }
+        }
+
+        match self.mcp_server_statuses.get(GO_REVIEW_MCP_SERVER_NAME) {
+            Some(McpStartupStatus::Starting) => {
+                Some(format!("{GO_REVIEW_MCP_SERVER_NAME} starting"))
+            }
+            Some(McpStartupStatus::Ready) => Some(format!("{GO_REVIEW_MCP_SERVER_NAME} ready")),
+            Some(McpStartupStatus::Failed { .. }) => {
+                Some(format!("{GO_REVIEW_MCP_SERVER_NAME} failed"))
+            }
+            Some(McpStartupStatus::Cancelled) => {
+                Some(format!("{GO_REVIEW_MCP_SERVER_NAME} cancelled"))
             }
             None if self
                 .mcp_enabled_server_names
                 .contains(GO_REVIEW_MCP_SERVER_NAME) =>
             {
-                vec![(
-                    StatusLineItem::McpServers,
-                    GO_REVIEW_MCP_SERVER_NAME.to_string(),
-                )]
+                Some(format!("{GO_REVIEW_MCP_SERVER_NAME} starting"))
             }
-            None => Vec::new(),
+            None => None,
+        }
+    }
+
+    pub(super) fn go_review_pass_linger_remaining(
+        &self,
+        now: std::time::Instant,
+    ) -> Option<std::time::Duration> {
+        let expires_at = self.go_review_last_result.as_ref()?.expires_at?;
+        (expires_at > now).then(|| expires_at.saturating_duration_since(now))
+    }
+
+    /// Updates the footer when a go-review `check_go_code` call starts or finishes.
+    pub(super) fn update_go_review_footer_from_tool_call(
+        &mut self,
+        item: &codex_app_server_protocol::ThreadItem,
+        completed: bool,
+    ) {
+        let codex_app_server_protocol::ThreadItem::McpToolCall {
+            id,
+            server,
+            tool,
+            arguments,
+            result,
+            error,
+            ..
+        } = item
+        else {
+            return;
+        };
+        if server != GO_REVIEW_MCP_SERVER_NAME || tool != GO_REVIEW_CHECK_TOOL_NAME {
+            return;
+        }
+
+        let check = go_review_check_from_arguments(arguments);
+        if !completed {
+            self.go_review_active_call = Some(GoReviewActiveCall {
+                call_id: id.clone(),
+                check,
+            });
+            self.go_review_last_result = None;
+            self.refresh_status_line();
+            return;
+        }
+
+        if self
+            .go_review_active_call
+            .as_ref()
+            .is_some_and(|active| active.call_id != *id)
+        {
+            return;
+        }
+
+        let passed = go_review_call_passed(error.as_ref(), result.as_deref());
+        self.go_review_active_call = None;
+        let expires_at = passed.then(|| std::time::Instant::now() + GO_REVIEW_PASS_LINGER);
+        self.go_review_last_result = Some(GoReviewLastResult {
+            check,
+            passed,
+            expires_at,
+        });
+        if let Some(expires_at) = expires_at {
+            self.frame_requester
+                .schedule_frame_in(expires_at.saturating_duration_since(std::time::Instant::now()));
+        }
+        self.refresh_status_line();
+    }
+
+    #[cfg(test)]
+    pub(super) fn force_go_review_pass_linger_elapsed(&mut self) {
+        if let Some(result) = &mut self.go_review_last_result {
+            result.expires_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
         }
     }
 
@@ -354,4 +481,47 @@ impl ChatWidget {
             self.refresh_connector_mentions(/*force_refresh*/ false);
         }
     }
+}
+
+fn go_review_check_from_arguments(arguments: &serde_json::Value) -> GoReviewCheck {
+    arguments
+        .get("check")
+        .and_then(serde_json::Value::as_str)
+        .and_then(GoReviewCheck::parse)
+        .unwrap_or(GoReviewCheck::Check)
+}
+
+fn go_review_call_passed(
+    error: Option<&codex_app_server_protocol::McpToolCallError>,
+    result: Option<&codex_app_server_protocol::McpToolCallResult>,
+) -> bool {
+    if error.is_some() {
+        return false;
+    }
+    parse_go_review_passed(result).unwrap_or(false)
+}
+
+fn parse_go_review_passed(
+    result: Option<&codex_app_server_protocol::McpToolCallResult>,
+) -> Option<bool> {
+    let result = result?;
+    if let Some(passed) = result
+        .structured_content
+        .as_ref()
+        .and_then(|value| value.get("passed"))
+        .and_then(serde_json::Value::as_bool)
+    {
+        return Some(passed);
+    }
+    for block in &result.content {
+        let Some(text) = block.get("text").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(text)
+            && let Some(passed) = value.get("passed").and_then(serde_json::Value::as_bool)
+        {
+            return Some(passed);
+        }
+    }
+    None
 }
