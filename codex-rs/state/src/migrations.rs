@@ -116,12 +116,13 @@ WHERE version = ?
     Ok(())
 }
 
-/// 修复 custom 0.149.1 曾占用 0051 号迁移的问题。
+/// 修复旧 custom 版本曾占用上游迁移编号的问题。
 ///
 /// 上游 0.154.0 已将 0051 用于作品附件表。旧 custom 数据库中的 0051 实际创建
 /// `thread_name_sources`，必须先移除旧迁移记录，让上游 0051 正常执行；新的幂等迁移
-/// 0055 会保留并接管已经存在的线程名称来源表。
-pub(crate) async fn repair_legacy_thread_name_sources_migration(
+/// 0055 会保留并接管已经存在的线程名称来源表。部分旧构建还曾用 0052 创建线程标题
+/// 汇总表；这里只移除精确匹配的旧迁移登记，表和数据保持不变，让上游 0052 正常执行。
+pub(crate) async fn repair_legacy_custom_migration_versions(
     pool: &SqlitePool,
 ) -> anyhow::Result<()> {
     let migrations_table_exists = sqlx::query_scalar::<_, i64>(
@@ -136,6 +137,11 @@ pub(crate) async fn repair_legacy_thread_name_sources_migration(
 
     sqlx::query(
         "DELETE FROM _sqlx_migrations WHERE version = 51 AND description = 'thread name sources'",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "DELETE FROM _sqlx_migrations WHERE version = 52 AND description = 'thread title summary states'",
     )
     .execute(pool)
     .await?;

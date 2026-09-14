@@ -6,8 +6,8 @@
 )]
 
 use crate::DbTelemetry;
+use crate::migrations::repair_legacy_custom_migration_versions;
 use crate::migrations::repair_legacy_recency_migration_version;
-use crate::migrations::repair_legacy_thread_name_sources_migration;
 use crate::runtime::RuntimeDbInitError;
 use crate::telemetry;
 use crate::telemetry::DbKind;
@@ -255,7 +255,7 @@ impl SqliteConfig {
         let migrate_result = async {
             if matches!(spec.kind, DbKind::State) {
                 repair_legacy_recency_migration_version(&pool, migrator).await?;
-                repair_legacy_thread_name_sources_migration(&pool).await?;
+                repair_legacy_custom_migration_versions(&pool).await?;
             }
             migrator.run(&pool).await.map_err(anyhow::Error::from)
         }

@@ -8,8 +8,8 @@ use std::borrow::Cow;
 
 use super::STATE_MIGRATOR;
 use super::THREAD_HISTORY_MIGRATOR;
+use super::repair_legacy_custom_migration_versions;
 use super::repair_legacy_recency_migration_version;
-use super::repair_legacy_thread_name_sources_migration;
 use crate::PINNED_THREAD_SECTION_ID;
 use crate::PINNED_THREAD_SECTION_NAME;
 
@@ -62,7 +62,7 @@ async fn repairs_legacy_custom_migration_51_before_applying_upstream_migrations(
     .await
     .expect("legacy custom migration record should exist");
 
-    repair_legacy_thread_name_sources_migration(&pool)
+    repair_legacy_custom_migration_versions(&pool)
         .await
         .expect("legacy migration record should be repaired");
     STATE_MIGRATOR
@@ -84,6 +84,60 @@ async fn repairs_legacy_custom_migration_51_before_applying_upstream_migrations(
     .await
     .expect("both tables should remain available");
     assert_eq!(tables, vec!["thread_artifacts", "thread_name_sources"]);
+}
+
+#[tokio::test]
+async fn repairs_legacy_custom_migration_52_without_dropping_summary_tables() {
+    let sqlite_home = crate::runtime::test_support::unique_temp_dir();
+    tokio::fs::create_dir_all(&sqlite_home)
+        .await
+        .expect("sqlite home should be created");
+    let _cleanup = scopeguard::guard(sqlite_home.clone(), |sqlite_home| {
+        let _ = std::fs::remove_dir_all(sqlite_home);
+    });
+    let sqlite = crate::SqliteConfig::new_for_testing(sqlite_home.as_path().abs());
+    let pool = sqlite
+        .open_read_write_pool(&sqlite.state_db_path())
+        .await
+        .expect("sqlite database should open");
+    migrator_through(/*version*/ 51)
+        .run(&pool)
+        .await
+        .expect("released migrations should apply");
+    sqlx::query("CREATE TABLE thread_title_summary_states (thread_id TEXT PRIMARY KEY NOT NULL)")
+        .execute(&pool)
+        .await
+        .expect("legacy summary table should exist");
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (52, 'thread title summary states', 1, x'00', 0)",
+    )
+    .execute(&pool)
+    .await
+    .expect("legacy custom migration record should exist");
+
+    repair_legacy_custom_migration_versions(&pool)
+        .await
+        .expect("legacy migration record should be repaired");
+    STATE_MIGRATOR
+        .run(&pool)
+        .await
+        .expect("current migrations should apply after repair");
+
+    let applied_52 = sqlx::query_scalar::<_, String>(
+        "SELECT description FROM _sqlx_migrations WHERE version = 52",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("upstream migration 52 should be applied");
+    assert_eq!(applied_52, "projects recency");
+    let summary_table_exists = sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'thread_title_summary_states'",
+    )
+    .fetch_optional(&pool)
+    .await
+    .expect("summary table lookup should succeed")
+    .is_some();
+    assert!(summary_table_exists);
 }
 
 #[tokio::test]
