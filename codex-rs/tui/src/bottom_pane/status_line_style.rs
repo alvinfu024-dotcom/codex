@@ -52,11 +52,15 @@ impl StatusLineAccent {
             | StatusLineItem::ThreadCredits
             | StatusLineItem::EstimatedThreadCost => Self::Usage,
             StatusLineItem::FiveHourLimit | StatusLineItem::WeeklyLimit => Self::Limit,
-            StatusLineItem::CodexVersion | StatusLineItem::SessionId => Self::Metadata,
+            StatusLineItem::CodexVersion | StatusLineItem::Hostname | StatusLineItem::SessionId => {
+                Self::Metadata
+            }
             StatusLineItem::FastMode | StatusLineItem::RawOutput => Self::Mode,
             StatusLineItem::Permissions => Self::Mode,
             StatusLineItem::ApprovalMode => Self::Mode,
-            StatusLineItem::ThreadTitle | StatusLineItem::WorkspaceHeadline => Self::Thread,
+            StatusLineItem::ThreadName
+            | StatusLineItem::ThreadTitle
+            | StatusLineItem::WorkspaceHeadline => Self::Thread,
             StatusLineItem::TaskProgress => Self::Progress,
         }
     }
@@ -132,6 +136,7 @@ where
             | StatusLineItem::Reasoning
             | StatusLineItem::CurrentDir
             | StatusLineItem::ProjectRoot
+            | StatusLineItem::Hostname
             | StatusLineItem::GitBranch
             | StatusLineItem::PullRequestNumber
             | StatusLineItem::BranchChanges
@@ -144,6 +149,7 @@ where
             | StatusLineItem::FastMode
             | StatusLineItem::RawOutput
             | StatusLineItem::ThreadTitle
+            | StatusLineItem::ThreadName
             | StatusLineItem::WorkspaceHeadline
             | StatusLineItem::TaskProgress => identity.push(segment),
         }
@@ -153,7 +159,7 @@ where
         StatusLineItem::ModelName | StatusLineItem::ModelWithReasoning => 0,
         StatusLineItem::Reasoning => 1,
         StatusLineItem::ContextWindowSize => 2,
-        StatusLineItem::CurrentDir | StatusLineItem::ProjectRoot => 3,
+        StatusLineItem::CurrentDir | StatusLineItem::ProjectRoot | StatusLineItem::Hostname => 3,
         StatusLineItem::GitBranch
         | StatusLineItem::PullRequestNumber
         | StatusLineItem::BranchChanges => 4,
@@ -165,6 +171,7 @@ where
         | StatusLineItem::FastMode
         | StatusLineItem::RawOutput
         | StatusLineItem::ThreadTitle
+        | StatusLineItem::ThreadName
         | StatusLineItem::WorkspaceHeadline
         | StatusLineItem::TaskProgress => 5,
         StatusLineItem::ContextRemaining
@@ -189,6 +196,7 @@ where
         | StatusLineItem::Reasoning
         | StatusLineItem::CurrentDir
         | StatusLineItem::ProjectRoot
+        | StatusLineItem::Hostname
         | StatusLineItem::GitBranch
         | StatusLineItem::McpServers
         | StatusLineItem::PullRequestNumber
@@ -206,6 +214,7 @@ where
         | StatusLineItem::FastMode
         | StatusLineItem::RawOutput
         | StatusLineItem::ThreadTitle
+        | StatusLineItem::ThreadName
         | StatusLineItem::WorkspaceHeadline
         | StatusLineItem::TaskProgress => 5,
     });

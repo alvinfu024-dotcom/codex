@@ -138,7 +138,7 @@ async fn wait_cell_until_terminal(
             exec,
             runtime_response,
             /*max_output_tokens*/ None,
-            started_at,
+            started_at.elapsed(),
         )
         .await
         .unwrap_or_else(|error| {
@@ -205,7 +205,9 @@ fn wait_function_call_output(
     };
     ResponseItem::FunctionCallOutput {
         id: None,
-        call_id,
+        call_id: Some(call_id),
+        name: Some(WAIT_TOOL_NAME.to_string()),
+        namespace: None,
         output: FunctionCallOutputPayload { body, success },
         internal_chat_message_metadata_passthrough: None,
     }

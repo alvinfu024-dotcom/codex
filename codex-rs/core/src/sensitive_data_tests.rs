@@ -24,7 +24,9 @@ fn redacts_credentials_at_boundaries_without_changing_safe_text() {
 fn redacts_model_visible_fields_but_preserves_call_ids_and_encrypted_content() {
     let mut items = vec![ResponseItem::FunctionCallOutput {
         id: None,
-        call_id: "sk-call-id-must-stay".to_string(),
+        call_id: Some("sk-call-id-must-stay".to_string()),
+        name: None,
+        namespace: None,
         output: codex_protocol::models::FunctionCallOutputPayload::from_content_items(vec![
             FunctionCallOutputContentItem::InputText {
                 text: "password=visible".to_string(),
@@ -44,7 +46,7 @@ fn redacts_model_visible_fields_but_preserves_call_ids_and_encrypted_content() {
     else {
         panic!("expected function call output");
     };
-    assert_eq!(call_id, "sk-call-id-must-stay");
+    assert_eq!(call_id.as_deref(), Some("sk-call-id-must-stay"));
     assert_eq!(
         output.content_items(),
         Some(

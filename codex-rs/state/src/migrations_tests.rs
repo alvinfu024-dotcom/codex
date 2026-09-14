@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use super::STATE_MIGRATOR;
 use super::THREAD_HISTORY_MIGRATOR;
 use super::repair_legacy_recency_migration_version;
+use super::repair_legacy_thread_name_sources_migration;
 use crate::PINNED_THREAD_SECTION_ID;
 use crate::PINNED_THREAD_SECTION_NAME;
 
@@ -30,6 +31,59 @@ fn migrator_through(version: i64) -> Migrator {
         create_schemas: STATE_MIGRATOR.create_schemas.clone(),
         no_tx: STATE_MIGRATOR.no_tx,
     }
+}
+
+#[tokio::test]
+async fn repairs_legacy_custom_migration_51_before_applying_upstream_migrations() {
+    let sqlite_home = crate::runtime::test_support::unique_temp_dir();
+    tokio::fs::create_dir_all(&sqlite_home)
+        .await
+        .expect("sqlite home should be created");
+    let _cleanup = scopeguard::guard(sqlite_home.clone(), |sqlite_home| {
+        let _ = std::fs::remove_dir_all(sqlite_home);
+    });
+    let sqlite = crate::SqliteConfig::new_for_testing(sqlite_home.as_path().abs());
+    let pool = sqlite
+        .open_read_write_pool(&sqlite.state_db_path())
+        .await
+        .expect("sqlite database should open");
+    migrator_through(/*version*/ 50)
+        .run(&pool)
+        .await
+        .expect("released migrations should apply");
+    sqlx::query(include_str!("../migrations/0055_thread_name_sources.sql"))
+        .execute(&pool)
+        .await
+        .expect("legacy custom table should exist");
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (51, 'thread name sources', 1, x'00', 0)",
+    )
+    .execute(&pool)
+    .await
+    .expect("legacy custom migration record should exist");
+
+    repair_legacy_thread_name_sources_migration(&pool)
+        .await
+        .expect("legacy migration record should be repaired");
+    STATE_MIGRATOR
+        .run(&pool)
+        .await
+        .expect("current migrations should apply after repair");
+
+    let applied_51 = sqlx::query_scalar::<_, String>(
+        "SELECT description FROM _sqlx_migrations WHERE version = 51",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("upstream migration 51 should be applied");
+    assert_eq!(applied_51, "thread artifacts");
+    let tables = sqlx::query_scalar::<_, String>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('thread_artifacts', 'thread_name_sources') ORDER BY name",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("both tables should remain available");
+    assert_eq!(tables, vec!["thread_artifacts", "thread_name_sources"]);
 }
 
 #[tokio::test]
@@ -186,6 +240,67 @@ INSERT INTO threads (
         .expect("released pin-capable binaries should tolerate newer migrations");
 
     pool.close().await;
+}
+
+#[tokio::test]
+async fn thread_artifact_migration_preserves_existing_section_metadata() {
+    let sqlite_home = crate::runtime::test_support::unique_temp_dir();
+    tokio::fs::create_dir_all(&sqlite_home)
+        .await
+        .expect("sqlite home should be created");
+    let _cleanup = scopeguard::guard(sqlite_home.clone(), |sqlite_home| {
+        let _ = std::fs::remove_dir_all(sqlite_home);
+    });
+    let sqlite = crate::SqliteConfig::new_for_testing(sqlite_home.as_path().abs());
+    let pool = sqlite
+        .open_read_write_pool(&sqlite.state_db_path())
+        .await
+        .expect("sqlite database should open");
+    migrator_through(/*version*/ 50)
+        .run(&pool)
+        .await
+        .expect("released thread migrations should apply");
+    sqlx::query("UPDATE thread_sections SET appearance = ? WHERE id = ?")
+        .bind(r#"{"icon":"pin"}"#)
+        .bind(PINNED_THREAD_SECTION_ID)
+        .execute(&pool)
+        .await
+        .expect("released section appearance should remain writable");
+
+    STATE_MIGRATOR
+        .run(&pool)
+        .await
+        .expect("artifact migration should apply without rewriting released migrations");
+    let section = sqlx::query_as::<_, (String, String, Option<String>)>(
+        "SELECT id, name, appearance FROM thread_sections WHERE id = ?",
+    )
+    .bind(PINNED_THREAD_SECTION_ID)
+    .fetch_one(&pool)
+    .await
+    .expect("existing section metadata should remain available");
+    assert_eq!(
+        section,
+        (
+            PINNED_THREAD_SECTION_ID.to_string(),
+            PINNED_THREAD_SECTION_NAME.to_string(),
+            Some(r#"{"icon":"pin"}"#.to_string()),
+        )
+    );
+
+    let artifact_tables = sqlx::query_scalar::<_, String>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'thread_artifacts'",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("artifact table should exist");
+    assert_eq!(artifact_tables, vec!["thread_artifacts"]);
+
+    let mut released_migrator = migrator_through(/*version*/ 50);
+    released_migrator.ignore_missing = true;
+    released_migrator
+        .run(&pool)
+        .await
+        .expect("released binaries should tolerate the additive artifact migration");
 }
 
 #[tokio::test]
@@ -371,6 +486,109 @@ INSERT INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_
     .expect("old-writer items should load");
     assert_eq!(ordinals, vec![(11, 11), (12, 12), (13, 0), (14, 0)]);
 
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn realtime_items_preserve_older_thread_history_writers() {
+    let sqlite_home = crate::runtime::test_support::unique_temp_dir();
+    tokio::fs::create_dir_all(&sqlite_home)
+        .await
+        .expect("sqlite home should be created");
+    let _cleanup = scopeguard::guard(sqlite_home.clone(), |sqlite_home| {
+        let _ = std::fs::remove_dir_all(sqlite_home);
+    });
+    let sqlite = crate::SqliteConfig::new_for_testing(sqlite_home.as_path().abs());
+    let older_migrator = Migrator {
+        migrations: Cow::Owned(
+            THREAD_HISTORY_MIGRATOR
+                .migrations
+                .iter()
+                .filter(|migration| migration.version < 5)
+                .cloned()
+                .collect(),
+        ),
+        ignore_missing: true,
+        locking: THREAD_HISTORY_MIGRATOR.locking,
+        table_name: THREAD_HISTORY_MIGRATOR.table_name.clone(),
+        create_schemas: THREAD_HISTORY_MIGRATOR.create_schemas.clone(),
+        no_tx: THREAD_HISTORY_MIGRATOR.no_tx,
+    };
+    let pool = sqlite
+        .open_thread_history_db(&older_migrator, /*telemetry_override*/ None)
+        .await
+        .expect("existing thread history migrations should apply");
+    sqlx::query(
+        "INSERT INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json) VALUES ('thread-1', 'turn-1', 'existing-item', 1, 100, '{}')",
+    )
+    .execute(&pool)
+    .await
+    .expect("existing turn-scoped item should be inserted");
+
+    THREAD_HISTORY_MIGRATOR
+        .run(&pool)
+        .await
+        .expect("realtime item migration should apply");
+    let turn_id_not_null = sqlx::query_scalar::<_, i64>(
+        "SELECT \"notnull\" FROM pragma_table_info('thread_items') WHERE name = 'turn_id'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("existing thread item schema should remain inspectable");
+    assert_eq!(turn_id_not_null, 1);
+
+    sqlx::query(
+        "INSERT INTO thread_realtime_items (thread_id, item_id, rollout_ordinal, created_at_ms, item_type, item_json) VALUES ('thread-1', 'realtime-item', 2, 200, 'realtime_session_started', '{}')",
+    )
+    .execute(&pool)
+    .await
+    .expect("thread-scoped realtime item should be inserted separately");
+    sqlx::query(
+        "INSERT INTO thread_history_projection_state (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES ('thread-1', 0, 0)",
+    )
+    .execute(&pool)
+    .await
+    .expect("thread projection checkpoint should be inserted");
+
+    let older_pool = sqlite
+        .open_thread_history_db(&older_migrator, /*telemetry_override*/ None)
+        .await
+        .expect("older binaries should tolerate the additive realtime migration");
+    sqlx::query(
+        "INSERT INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json) VALUES ('thread-1', 'turn-1', 'older-writer-item', 3, 300, '{}')",
+    )
+    .execute(&older_pool)
+    .await
+    .expect("older binaries should continue writing ordinary turn-scoped items");
+    let ordinary_items = sqlx::query_as::<_, (String, String)>(
+        "SELECT item_id, turn_id FROM thread_items WHERE thread_id = ? ORDER BY rollout_ordinal",
+    )
+    .bind("thread-1")
+    .fetch_all(&older_pool)
+    .await
+    .expect("older binaries should never observe turnless realtime items");
+    assert_eq!(
+        ordinary_items,
+        vec![
+            ("existing-item".to_string(), "turn-1".to_string()),
+            ("older-writer-item".to_string(), "turn-1".to_string()),
+        ]
+    );
+    sqlx::query("DELETE FROM thread_history_projection_state WHERE thread_id = ?")
+        .bind("thread-1")
+        .execute(&older_pool)
+        .await
+        .expect("older binaries should delete their known projection checkpoint");
+    let remaining_realtime_items = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM thread_realtime_items WHERE thread_id = ?",
+    )
+    .bind("thread-1")
+    .fetch_one(&pool)
+    .await
+    .expect("read realtime items after an older writer deleted the thread");
+    assert_eq!(remaining_realtime_items, 0);
+
+    older_pool.close().await;
     pool.close().await;
 }
 
@@ -679,7 +897,7 @@ async fn repair_recency_migration_succeeds_while_another_connection_holds_writer
         .await
         .expect("current migrations should apply");
     let read_pool = sqlite
-        .open_read_only_pool(&state_path)
+        .open_read_only_pool(&state_path, /*busy_timeout*/ None)
         .await
         .expect("read-only pool should open");
     let mut write_connection = pool.acquire().await.expect("write connection should open");
